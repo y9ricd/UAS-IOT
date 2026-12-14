@@ -1,0 +1,20 @@
+[Unit]
+Description=Keamanan Ruangan Cloud Server B2 (FastAPI + YOLOv8 + Firebase + Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Sesuaikan User dan WorkingDirectory dengan akun VPS Linux Anda
+User=ubuntu
+WorkingDirectory=/home/ubuntu/UAS-IOT
+Environment=DATA_DIR=/home/ubuntu/UAS-IOT/data
+Environment=TZ=Asia/Jakarta
+ExecStart=/home/ubuntu/UAS-IOT/venv/bin/python /home/ubuntu/UAS-IOT/cloud_server.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

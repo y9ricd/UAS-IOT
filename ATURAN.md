@@ -81,7 +81,7 @@ Dokumen ini menjadi pedoman kerja dan daftar periksa kemajuan proyek **Sistem Ke
   - **Cara Mengetes:** Jalankan sistem terhubung Firebase, picu PIR/flash/deteksi orang, lalu cek Firebase Console dan file repo.
   - **Hasil yang Diharapkan:** Status sensor dan log/foto deteksi masuk real-time ke Firebase, tanpa kredensial terbuka di repo/dokumen.
 
-- [ ] **3.2 Aplikasi Flutter menampilkan status, riwayat deteksi, dan kontrol perangkat**
+- [~] **3.2 Aplikasi Flutter menampilkan status, riwayat deteksi, dan kontrol perangkat**
   - **Cara Mengetes:** Buka aplikasi Flutter, cek status sensor/riwayat deteksi, lalu tekan tombol kontrol flash/buzzer/mode.
   - **Hasil yang Diharapkan:** Status & riwayat tampil sesuai kondisi alat dan tombol kontrol mengubah status ESP32/Python.
 

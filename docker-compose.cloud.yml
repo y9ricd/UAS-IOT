@@ -1,0 +1,52 @@
+# Docker Compose untuk Cara B2 (Cloud Server 100% Tanpa Laptop/Tunnel Lokal)
+# Menjalankan cloud_server.py (FastAPI + YOLOv8 + Firebase + Telegram)
+# serta Caddy reverse proxy HTTPS otomatis (Let's Encrypt).
+#
+# Jika belum punya domain dan ingin tes lewat HTTP port 8000 dulu:
+#   docker compose -f docker-compose.cloud.yml up -d --build keamanan-cloud
+
+services:
+  keamanan-cloud:
+    build: .
+    container_name: keamanan-cloud
+    restart: unless-stopped
+    command: ["python", "cloud_server.py"]
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/app/data
+      - FIREBASE_CRED_PATH=/app/secrets/serviceAccountKey.json
+      - CLOUD_HOST=0.0.0.0
+      - CLOUD_PORT=8000
+      - TZ=Asia/Jakarta
+    ports:
+      # Untuk tes langsung via http://<IP_VPS>:8000 (bisa dihapus jika sudah pakai Caddy HTTPS)
+      - "8000:8000"
+    volumes:
+      - ./serviceAccountKey.json:/app/secrets/serviceAccountKey.json:ro
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: keamanan-caddy
+    restart: unless-stopped
+    depends_on:
+      - keamanan-cloud
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - CLOUD_DOMAIN=${CLOUD_DOMAIN:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

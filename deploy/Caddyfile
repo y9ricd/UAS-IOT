@@ -1,0 +1,5 @@
+# Caddyfile untuk HTTPS otomatis (Let's Encrypt) pada Cara B2
+# Setel CLOUD_DOMAIN=iot.domain-anda.com di file .env (arahkan DNS A record ke IP VPS).
+{$CLOUD_DOMAIN} {
+    reverse_proxy keamanan-cloud:8000
+}

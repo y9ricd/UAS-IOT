@@ -1,0 +1,23 @@
+# Contoh konfigurasi Cloudflare Tunnel (cloudflared) di jaringan WiFi ESP32-CAM
+# Salin ke ~/.cloudflared/config.yml pada perangkat/router yang satu WiFi dengan ESP32-CAM.
+#
+# Langkah singkat:
+#   1. cloudflared tunnel login
+#   2. cloudflared tunnel create esp32-keamanan
+#   3. cloudflared tunnel route dns esp32-keamanan api-esp32.domain-anda.com
+#   4. cloudflared tunnel route dns esp32-keamanan stream-esp32.domain-anda.com
+#   5. Jalankan: cloudflared tunnel run esp32-keamanan
+
+tunnel: GANTI_DENGAN_TUNNEL_ID
+credentials-file: /home/user/.cloudflared/GANTI_DENGAN_TUNNEL_ID.json
+
+ingress:
+  # API kontrol & snapshot Port 80 (/status, /flash, /buzzer, /capture)
+  - hostname: api-esp32.domain-anda.com
+    service: http://192.168.1.100:80
+
+  # Stream MJPEG Port 81 (/stream)
+  - hostname: stream-esp32.domain-anda.com
+    service: http://192.168.1.100:81
+
+  - service: http_status:404

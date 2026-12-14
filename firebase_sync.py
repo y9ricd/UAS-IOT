@@ -394,15 +394,20 @@ class FirebaseSyncManager:
             ("false_alarm", {"event_id": int(event_id), "false_alarm_at": false_alarm_at})
         )
 
-    def publish_manual_photo(self, frame_bgr, umur_s: float, flash_dipakai: bool) -> tuple[bool, int]:
-        """Mengunggah foto manual (<= 50 KB) ke dokumen sistem/foto_terbaru."""
+    def _encode_and_publish_manual_photo(
+        self,
+        frame_bgr,
+        umur_s: float,
+        flash_dipakai: bool,
+    ) -> tuple[bool, int, str]:
+        """Mengunggah foto manual (<= 50 KB) ke dokumen sistem/foto_terbaru dan mengembalikan Base64."""
         if not self.enabled or self.db is None or frame_bgr is None:
-            return False, 0
+            return False, 0, ""
         b64_str, raw_bytes, b64_bytes = kompres_thumbnail_base64(
             frame_bgr, target_bytes=self.thumbnail_target_bytes
         )
         if not b64_str:
-            return False, 0
+            return False, 0, ""
 
         ts_sentinel = firestore.SERVER_TIMESTAMP if firestore is not None else None
         doc_data: dict[str, Any] = {
@@ -420,10 +425,17 @@ class FirebaseSyncManager:
         try:
             self.db.collection(COLLECTION_SISTEM).document(DOC_FOTO_TERBARU).set(doc_data)
             self.log("FIREBASE", f"Foto manual tersimpan di Firestore ({raw_bytes} B JPEG / {b64_bytes} B Base64).")
-            return True, b64_bytes
+            return True, b64_bytes, b64_str
         except Exception as e:
             self._log_rate_limited("manual_photo", f"Gagal unggah foto manual ke Firestore: {e}")
-            return False, 0
+            return False, 0, ""
+
+    def publish_manual_photo(self, frame_bgr, umur_s: float, flash_dipakai: bool) -> tuple[bool, int]:
+        """Mengunggah foto manual (<= 50 KB) ke dokumen sistem/foto_terbaru."""
+        ok, b64_bytes, _ = self._encode_and_publish_manual_photo(
+            frame_bgr, umur_s=umur_s, flash_dipakai=flash_dipakai
+        )
+        return ok, b64_bytes
 
     def _put_upload_nonblocking(self, item: tuple[str, dict[str, Any]]) -> None:
         try:
@@ -591,8 +603,9 @@ class FirebaseSyncManager:
             msg = f"Error eksekusi perintah: {e}"
             self.log("FIREBASE", f"Error saat jalankan perintah {cmd_id}: {e}")
 
+        photo_b64 = ""
         if ok and extra.get("frame") is not None:
-            ok_photo, _ = self.publish_manual_photo(
+            ok_photo, _, photo_b64 = self._encode_and_publish_manual_photo(
                 extra["frame"],
                 umur_s=float(extra.get("umur", 0.0)),
                 flash_dipakai=bool(extra.get("pakai_flash_sebentar", False)),
@@ -607,6 +620,8 @@ class FirebaseSyncManager:
             "result_message": msg,
             "processed_at_ms": int(time.time() * 1000),
         }
+        if ok and photo_b64:
+            update_payload["thumbnail_base64"] = photo_b64
         if ts_sentinel is not None:
             update_payload["processed_at"] = ts_sentinel
 

@@ -24,6 +24,8 @@ riwayat_keamanan.db
 foto_riwayat/
 evaluasi_alarm_palsu/
 frame_uji/
+data/
+venv/
 
 # Artefak build Flutter / Android
 app_keamanan/.dart_tool/

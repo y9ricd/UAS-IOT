@@ -1,0 +1,226 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Single-owner IoT Room Security System (`app_keamanan` Flutter client +
+// Python Firebase Admin SDK backend `firebase_sync.py`).
+// Note: Python Firebase Admin SDK bypasses Firestore Security Rules; these
+// rules govern all client SDK access (Flutter mobile/web app).
+//
+// Collection: sistem
+// Document IDs: 'status', 'foto_terbaru' (explicit allowlist; read-only for owner)
+//   - sistem/status (written exclusively by Python Admin SDK):
+//     - python_online: bool
+//     - esp32_online: bool
+//     - rssi: int
+//     - uptime_ms: int
+//     - video_mode: string
+//     - pir: bool
+//     - orang_terdeteksi: bool
+//     - jumlah_orang: int
+//     - flash: bool
+//     - flash_mode: string ('auto' | 'on' | 'off')
+//     - mode_deteksi: string
+//     - sistem_aktif: bool
+//     - otomatis_aktif: bool
+//     - jadwal: string | null
+//     - status_oto_ket: string
+//     - last_heartbeat_ms: int
+//     - updated_at: timestamp
+//   - sistem/foto_terbaru (written exclusively by Python Admin SDK):
+//     - thumbnail_base64: string (JPEG Base64 <= 50 KB)
+//     - size_bytes: int
+//     - b64_bytes: int
+//     - umur_frame_s: number
+//     - flash_dipakai: bool
+//     - captured_at: string
+//     - created_at_ms: int
+//     - updated_at: timestamp
+//
+// Collection: riwayat_kejadian
+// Document ID: stringified integer event_id (read-only for owner)
+//   Written and updated (including false_alarm / false_alarm_at) exclusively
+//   by Python Admin SDK. Flutter query:
+//   .orderBy('created_at_ms', descending: true).limit(30)
+//   Fields:
+//     - event_id: int
+//     - timestamp: string
+//     - date_str: string
+//     - person_count: int
+//     - max_confidence: number
+//     - avg_confidence: number
+//     - mode: string
+//     - logical_ids: list<int>
+//     - false_alarm: bool
+//     - false_alarm_at: string | null
+//     - thumbnail_base64: string
+//     - thumbnail_bytes: int
+//     - thumbnail_b64_bytes: int
+//     - created_at_ms: int
+//     - created_at: timestamp
+//
+// Collection: perintah_kontrol
+// Document ID: auto-generated command ID
+//   Flutter query: .orderBy('created_at_ms', descending: true).limit(40)
+//   Client can ONLY create new pending commands matching the exact schema;
+//   client CANNOT update or delete. Python Admin SDK claims and updates
+//   status, claimed_at, processed_at, processed_at_ms, result_message,
+//   and optional thumbnail_base64.
+//   Client-created fields (all required, no extraneous fields allowed):
+//     - command: string (required, must be in fixed command allowlist)
+//     - arg: string (required, size <= 64)
+//     - status: string (required, must equal 'pending')
+//     - result_message: string (required, must equal '')
+//     - created_at: timestamp (required, must equal request.time / serverTimestamp)
+//     - created_at_ms: int (required, > 0 and <= 4102444800000)
+//     - created_by: string (required, size <= 128, matches auth token email or '')
+//     - source: string (required, must equal 'flutter_app')
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request has a valid Firebase Auth context
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Single-owner authorization check.
+    // IMPORTANT: Replace '<OWNER_UID>' below with your actual Firebase Auth UID
+    // from Firebase Console -> Authentication -> Users (User UID column) BEFORE
+    // deploying these rules. Accounts created manually in Firebase Console may
+    // not have `email_verified == true`, so authorization is pinned directly to
+    // the owner's UID (fails closed until '<OWNER_UID>' is replaced).
+    // You may add additional trusted owner UIDs to this list if needed.
+    function isOwner() {
+      return isAuthenticated() &&
+        request.auth.uid in [
+          '<OWNER_UID>'
+        ];
+    }
+
+    // Verify that the document contains all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Verify that the document contains ONLY the allowed fields (no schema pollution)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Enforce bounded list queries to mitigate large-payload / DoS reads
+    function isValidListLimit(maxLimit) {
+      return request.query.limit is int &&
+        request.query.limit > 0 &&
+        request.query.limit <= maxLimit;
+    }
+
+    // Verify command is in the explicit IoT bot command allowlist
+    function isAllowedCommand(cmd) {
+      return cmd is string && cmd in [
+        '/foto',
+        '/status',
+        '/riwayat',
+        '/rekap',
+        '/flash_on',
+        '/flash_off',
+        '/flash_auto',
+        '/aktif',
+        '/nonaktif',
+        '/jadwal',
+        '/buzzer',
+        '/mode',
+        '/mode_toggle',
+        '/mode_set',
+        '/bantuan',
+        '/start',
+        '/false_alarm'
+      ];
+    }
+
+    // Verify created_by identity integrity (matches authenticated email if present, or '')
+    function isValidCreatedBy(createdBy) {
+      return createdBy is string &&
+        createdBy.size() <= 128 &&
+        (
+          ('email' in request.auth.token && request.auth.token.email is string)
+            ? (createdBy == request.auth.token.email || createdBy == '')
+            : (createdBy == '')
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Strict schema and value validator for `perintah_kontrol` client creation
+    function isValidCommandCreate(data) {
+      let allowedFields = [
+        'command',
+        'arg',
+        'status',
+        'result_message',
+        'created_at',
+        'created_at_ms',
+        'created_by',
+        'source'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        isAllowedCommand(data.command) &&
+        data.arg is string &&
+        data.arg.size() <= 64 &&
+        data.status is string &&
+        data.status == 'pending' &&
+        data.result_message is string &&
+        data.result_message == '' &&
+        data.created_at is timestamp &&
+        data.created_at == request.time &&
+        data.created_at_ms is int &&
+        data.created_at_ms > 0 &&
+        data.created_at_ms <= 4102444800000 &&
+        isValidCreatedBy(data.created_by) &&
+        data.source is string &&
+        data.source == 'flutter_app';
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // System status & latest manual photo (written only by Python Admin SDK)
+    match /sistem/{docId} {
+      allow get: if isOwner() && docId in ['status', 'foto_terbaru'];
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Detection event history (written & updated only by Python Admin SDK)
+    match /riwayat_kejadian/{eventId} {
+      allow get: if isOwner();
+      allow list: if isOwner() && isValidListLimit(100);
+      allow create, update, delete: if false;
+    }
+
+    // IoT control command queue (client may create pending commands; Python Admin SDK processes them)
+    match /perintah_kontrol/{cmdId} {
+      allow get: if isOwner();
+      allow list: if isOwner() && isValidListLimit(100);
+      allow create: if isOwner() && isValidCommandCreate(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Default deny catch-all for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

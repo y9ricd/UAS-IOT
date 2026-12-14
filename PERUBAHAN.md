@@ -536,3 +536,63 @@ Berdasarkan hasil pengujian di alat nyata:
   - `flutter analyze` -> `No issues found!`.
   - `flutter test` ([widget_test.dart](file:///F:/pnm/smt3/IOT/projek/app_keamanan/test/widget_test.dart), **3 test case**): seluruh 3 test lulus (`All tests passed!`).
   - Checklist `3.2` di [ATURAN.md](file:///F:/pnm/smt3/IOT/projek/ATURAN.md) tetap `[ ]` sampai tahap tombol kontrol dan riwayat selesai.
+
+
+---
+
+## Pembaruan Tahap 3C: Perintah Gaya Telegram, Riwayat & Alarm Palsu di Flutter, serta Mode Headless Python
+
+### N. `monitor_yolo_pir.py`, `firebase_sync.py`, dan `.env.example`
+
+#### 27. Dukungan Penuh Seluruh Perintah Telegram via Firestore + Lampiran Foto `/foto` + Mode `--headless`
+- **File & Bagian:** [monitor_yolo_pir.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/monitor_yolo_pir.py) (`eksekusi_aksi_perintah()`, `get_esp32_base_url()`, `get_esp32_stream_url()`, `parse_args()`, `main()`), [firebase_sync.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/firebase_sync.py) (`_encode_and_publish_manual_photo()`, `proses_perintah_doc()`), [.env.example](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.env.example)
+- **Sesudah:**
+  - `eksekusi_aksi_perintah()` kini mendukung seluruh perintah Telegram termasuk `/status` (memanggil `ambil_status_esp32()` lalu membalas teks status lengkap), `/riwayat [jumlah]`, `/rekap [YYYY-MM-DD]`, dan `/bantuan` (melengkapi `/foto`, `/flash_on`, `/flash_off`, `/flash_auto`, `/aktif`, `/nonaktif`, `/jadwal`, `/buzzer`, `/mode`, dan `/false_alarm`).
+  - Saat perintah `/foto` dieksekusi dari aplikasi, `firebase_sync.py` menyimpan thumbnail <= 50 KB Base64 ke `sistem/foto_terbaru` sekaligus menyertakannya pada dokumen hasil `perintah_kontrol/{id}` (`thumbnail_base64`) agar tampil langsung di gelembung balasan chat aplikasi.
+  - Ditambahkan opsi `--headless` (atau `HEADLESS=true` di `.env`) agar `monitor_yolo_pir.py` dapat berjalan 24/7 tanpa jendela GUI OpenCV di Raspberry Pi / Mini PC / VPS Linux, serta dukungan opsional `ESP32_BASE_URL` / `ESP32_STREAM_URL` untuk akses ESP32 lewat tunnel HTTPS.
+
+### O. `app_keamanan/` (Tab Perintah Gaya Telegram & Tab Riwayat)
+
+#### 28. Konsol Perintah Bot Gaya Telegram (12 Tombol + Input + Foto Respon) & Riwayat Deteksi + Tombol `Alarm palsu`
+- **File Baru & Diubah:**
+  - [command_record.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/models/command_record.dart), [detection_event.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/models/detection_event.dart), [latest_photo.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/models/latest_photo.dart)
+  - [iot_command_service.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/services/iot_command_service.dart)
+  - [photo_viewer.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/widgets/photo_viewer.dart)
+  - [command_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/command_screen.dart)
+  - [history_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/history_screen.dart)
+  - [home_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/home_screen.dart)
+  - [widget_test.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/test/widget_test.dart)
+- **Fitur yang Diimplementasikan:**
+  - **Navigasi 3 Tab (`Beranda`, `Perintah`, `Riwayat`):** Beranda menampilkan status real-time, kontrol cepat IoT, dan preview foto manual terbaru (`sistem/foto_terbaru`).
+  - **Tab `Perintah` (`CommandScreen`):** Antarmuka mirip chat bot Telegram dengan keyboard 3x4 permanen (`/foto`, `/status`, `/riwayat`, `/flash_on`, `/flash_off`, `/flash_auto`, `/aktif`, `/nonaktif`, `/rekap`, `/buzzer`, `/mode`, `/bantuan`), kolom ketik perintah bebas (mis. `/jadwal 22:00-06:00`), tombol dialog pengatur jadwal, status kesiapan Python/ESP32, serta gelembung respon real-time (termasuk foto `/foto` dengan zoom layar penuh).
+  - **Tab `Riwayat` (`HistoryScreen`):** Menampilkan daftar kejadian dari `riwayat_kejadian` lengkap dengan foto (zoom), ID orang, waktu, confidence, mode, ringkasan valid/alarm palsu, serta tombol `Alarm palsu` yang mengirim `/false_alarm <event_id>` ke Python & menyelaraskan ke SQLite + Firestore.
+  - Checklist `3.2` di [ATURAN.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/ATURAN.md) ditandai `[~]` menunggu pengujian langsung pada alat nyata.
+
+
+---
+
+## Pembaruan Deployment Cloud VPS (Cara B1: Docker, systemd, Cloudflare Tunnel, & Firestore Rules)
+
+### P. File Deployment Server & Keamanan Firestore
+
+#### 29. Paket Siap Deploy Cloud VPS + Dukungan `DATA_DIR` + `firestore.rules`
+- **File Baru & Diubah:**
+  - [requirements-server.txt](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/requirements-server.txt): dependency Python versi server (`torch`/`torchvision` CPU-only + `opencv-python-headless` + `ultralytics` + `firebase-admin`).
+  - [Dockerfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/Dockerfile), [docker-compose.yml](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/docker-compose.yml), dan [.dockerignore](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.dockerignore): containerisasi headless (`python monitor_yolo_pir.py --headless`) dengan mount read-only untuk `serviceAccountKey.json`, `env_file: .env`, dan volume persisten `./data:/app/data`.
+  - [keamanan-iot.service](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/keamanan-iot.service): unit file `systemd` untuk menjalankan program 24/7 di VPS Ubuntu tanpa Docker.
+  - [cloudflared-config.example.yml](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/cloudflared-config.example.yml) & [PANDUAN_VPS_B1.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/PANDUAN_VPS_B1.md): template Cloudflare Tunnel (Port 80 & Port 81 ESP32-CAM) serta panduan langkah demi langkah.
+  - [firestore.rules](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/firestore.rules): aturan keamanan Firestore (terkunci ke UID pemilik, read-only klien untuk `sistem/*` & `riwayat_kejadian/*`, validasi skema ketat + allowlist 17 perintah + server timestamp untuk `create` di `perintah_kontrol/*`, serta default deny).
+  - [monitor_yolo_pir.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/monitor_yolo_pir.py) & [.gitignore](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.gitignore): dukungan opsional variabel lingkungan `DATA_DIR` agar database SQLite, pengaturan jadwal, dan folder foto bisa diarahkan ke volume persisten Docker (`/app/data`) tanpa mengubah perilaku lokal, serta mengecualikan `data/` dan `venv/` dari Git.
+
+
+---
+
+## Pembaruan Mode Cloud Push/Pull 100% Tanpa Perangkat Lokal (Cara B2)
+
+### Q. `cloud_server.py`, `sketch_dec10a.ino`, dan Konfigurasi Cloud HTTPS
+
+#### 30. Server Cloud Push/Pull (`cloud_server.py`) & Firmware Dual-Mode ESP32-CAM
+- **File Baru & Diubah:**
+  - [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py): server FastAPI + Uvicorn yang menerima `POST /api/device/heartbeat` (dilindungi `X-Device-Key` via `hmac.compare_digest`, membalas antrean perintah berbasis baris/JSON) dan `POST /api/device/frame` (JPEG frame untuk analisis `yolov8n-pose.pt` dan respon `/foto`), terintegrasi penuh dengan `PosePersonAnalyzer`, `HistoryDatabase`, `SystemSettingsManager`, `FirebaseSyncManager`, dan Bot Telegram.
+  - [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino): menambahkan task FreeRTOS `cloudSyncTask` (Core 0, non-blocking) menggunakan library bawaan `HTTPClient.h` dan `WiFiClientSecure.h` tanpa ketergantungan library eksternal. Aktif otomatis saat `cloudServerUrl` diisi, sambil **mempertahankan 100% server lokal Port 80/81** (`buildStatusJson()`, `triggerBuzzerPattern()`, `applyFlashStateCommand()` dipakai bersama).
+  - [requirements-server.txt](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/requirements-server.txt), [Dockerfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/Dockerfile), [docker-compose.cloud.yml](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/docker-compose.cloud.yml), [Caddyfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Caddyfile), [keamanan-cloud.service](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/keamanan-cloud.service), [.env.example](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.env.example), dan [PANDUAN_VPS_B2.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/PANDUAN_VPS_B2.md).

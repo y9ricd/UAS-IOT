@@ -58,8 +58,27 @@ muat_env_file(os.path.join(BASE_DIR, ".env"))
 
 # ================= KONFIGURASI =================
 ESP32_IP = os.getenv("ESP32_IP", "").strip()
+ESP32_BASE_URL = os.getenv("ESP32_BASE_URL", "").strip().rstrip("/")
+ESP32_STREAM_URL = os.getenv("ESP32_STREAM_URL", "").strip()
+HEADLESS_MODE = os.getenv("HEADLESS", "false").strip().lower() in ("1", "true", "yes", "on")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("CHAT_ID", "").strip()
+
+
+def get_esp32_base_url() -> str:
+    """Mengembalikan base URL API ESP32 (mendukung IP lokal atau URL tunnel HTTPS)."""
+    if ESP32_BASE_URL:
+        return ESP32_BASE_URL
+    return f"http://{ESP32_IP}"
+
+
+def get_esp32_stream_url() -> str:
+    """Mengembalikan URL stream MJPEG ESP32 (mendukung Port 81 lokal atau URL tunnel)."""
+    if ESP32_STREAM_URL:
+        return ESP32_STREAM_URL
+    if ESP32_BASE_URL:
+        return f"{ESP32_BASE_URL}/stream"
+    return f"http://{ESP32_IP}:81/stream"
 FIREBASE_ENABLED = os.getenv("FIREBASE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 _RAW_FIREBASE_CRED = os.getenv("FIREBASE_CRED_PATH", "serviceAccountKey.json").strip() or "serviceAccountKey.json"
 FIREBASE_CRED_PATH = _RAW_FIREBASE_CRED if os.path.isabs(_RAW_FIREBASE_CRED) else os.path.join(BASE_DIR, _RAW_FIREBASE_CRED)
@@ -75,11 +94,17 @@ POSE_MIN_KEYPOINTS = int(os.getenv("POSE_MIN_KEYPOINTS", "5"))
 POSE_KEYPOINT_CONF = float(os.getenv("POSE_KEYPOINT_CONF", "0.50"))
 MOVEMENT_MIN_PX = 16.0          # Perpindahan minimal (piksel) agar tidak lolos karena getaran kotak
 MOVEMENT_DIAG_RATIO = 0.06      # Atau >= 6% diagonal kotak
-TEST_FRAME_DIR = os.path.join(BASE_DIR, "frame_uji")
-SETTINGS_FILE = os.path.join(BASE_DIR, "pengaturan_sistem.json")
-DB_PATH = os.path.join(BASE_DIR, "riwayat_keamanan.db")
-HISTORY_PHOTO_DIR = os.path.join(BASE_DIR, "foto_riwayat")
-FALSE_ALARM_DIR = os.path.join(BASE_DIR, "evaluasi_alarm_palsu")
+_RAW_DATA_DIR = os.getenv("DATA_DIR", "").strip()
+DATA_DIR = (
+    (_RAW_DATA_DIR if os.path.isabs(_RAW_DATA_DIR) else os.path.join(BASE_DIR, _RAW_DATA_DIR))
+    if _RAW_DATA_DIR
+    else BASE_DIR
+)
+TEST_FRAME_DIR = os.path.join(DATA_DIR, "frame_uji")
+SETTINGS_FILE = os.path.join(DATA_DIR, "pengaturan_sistem.json")
+DB_PATH = os.path.join(DATA_DIR, "riwayat_keamanan.db")
+HISTORY_PHOTO_DIR = os.path.join(DATA_DIR, "foto_riwayat")
+FALSE_ALARM_DIR = os.path.join(DATA_DIR, "evaluasi_alarm_palsu")
 
 MAX_FRAME_AGE_S = 3.0
 CONNECTION_LOSS_ALERT_S = 30.0  # Beri tahu jika ESP32/kamera putus > 30 detik
@@ -915,9 +940,9 @@ history_db = HistoryDatabase()
 class ESP32CameraReader:
     """Membaca frame di thread terpisah dengan timestamp dan sambung ulang otomatis."""
 
-    def __init__(self, ip: str):
-        self.stream_url = f"http://{ip}:81/stream"
-        self.capture_url = f"http://{ip}/capture"
+    def __init__(self, ip: str, stream_url: str | None = None, capture_url: str | None = None):
+        self.stream_url = stream_url or f"http://{ip}:81/stream"
+        self.capture_url = capture_url or f"http://{ip}/capture"
         self.frame = None
         self.frame_ts = 0.0
         self.lock = threading.Lock()
@@ -1050,7 +1075,7 @@ def atur_flash_mode(
         elif mode == "auto_on":
             params["ms"] = 10000
         try:
-            res = requests.get(f"http://{ESP32_IP}/flash", params=params, timeout=1.5)
+            res = requests.get(f"{get_esp32_base_url()}/flash", params=params, timeout=1.5)
             if res.status_code == 200:
                 now_mono = time.monotonic()
                 flash_resp = None
@@ -1108,7 +1133,7 @@ def ambil_status_esp32(session: requests.Session | None = None, timeout: float =
     """Mengambil status terbaru /status dari ESP32-CAM dan memperbarui sensor_state."""
     client = session or requests
     try:
-        r = client.get(f"http://{ESP32_IP}/status", timeout=timeout)
+        r = client.get(f"{get_esp32_base_url()}/status", timeout=timeout)
         if r.status_code == 200:
             data = r.json()
             now_mono = time.monotonic()
@@ -1134,7 +1159,7 @@ def ambil_snapshot_esp32(session: requests.Session | None = None, timeout: float
     """Mengambil 1 frame JPEG segar langsung dari endpoint /capture ESP32-CAM."""
     client = session or requests
     try:
-        r = client.get(f"http://{ESP32_IP}/capture", timeout=timeout)
+        r = client.get(f"{get_esp32_base_url()}/capture", timeout=timeout)
         if r.status_code == 200:
             arr = np.frombuffer(r.content, dtype=np.uint8)
             frm = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -1157,7 +1182,7 @@ def bunyikan_buzzer(
     def _send() -> tuple[bool, str]:
         try:
             res = requests.get(
-                f"http://{ESP32_IP}/buzzer",
+                f"{get_esp32_base_url()}/buzzer",
                 params={"n": n, "on_ms": on_ms, "off_ms": off_ms},
                 timeout=1.5,
             )
@@ -1545,6 +1570,30 @@ def eksekusi_aksi_perintah(
         cmd = f"/{cmd}"
     arg = (arg or "").strip()
 
+    if cmd in ("/bantuan", "/start"):
+        return True, buat_teks_bantuan(), {"pakai_keyboard": True}
+
+    if cmd == "/status":
+        ambil_status_esp32(session=session, timeout=1.5)
+        return True, buat_teks_status(settings_mgr=mgr), {"pakai_keyboard": True}
+
+    if cmd == "/riwayat":
+        limit = 5
+        if arg:
+            try:
+                limit = max(1, min(15, int(arg)))
+            except ValueError:
+                return False, "Format: /riwayat atau /riwayat 10 (angka 1-15).", {"pakai_keyboard": False}
+        return True, buat_teks_riwayat(hist_db, limit=limit), {"pakai_keyboard": True}
+
+    if cmd == "/rekap":
+        tgl = datetime.now().strftime("%Y-%m-%d")
+        if arg:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", arg):
+                return False, "Format tanggal salah. Gunakan /rekap atau /rekap YYYY-MM-DD.", {"pakai_keyboard": False}
+            tgl = arg
+        return True, buat_teks_rekap(tgl, hist_db, otomatis=False), {"pakai_keyboard": True}
+
     if cmd == "/aktif":
         mgr.set_aktif(True)
         oto_aktif, ket = mgr.apakah_otomatis_aktif()
@@ -1872,7 +1921,7 @@ def loop_polling_sensor() -> None:
 
     while not stop_event.is_set():
         try:
-            r = session.get(f"http://{ESP32_IP}/status", timeout=1.5)
+            r = session.get(f"{get_esp32_base_url()}/status", timeout=1.5)
             if r.status_code == 200:
                 data = r.json()
                 now_mono = time.monotonic()
@@ -2114,11 +2163,12 @@ def parse_args():
     parser.add_argument("--ip", type=str, default=None, help="Override IP ESP32-CAM dari .env")
     parser.add_argument("--conf", type=float, default=None, help="Override confidence threshold (0.0 - 1.0)")
     parser.add_argument("--imgsz", type=int, default=None, help="Override ukuran gambar inferensi YOLO (mis. 320, 480, 640)")
+    parser.add_argument("--headless", action="store_true", help="Jalankan tanpa jendela OpenCV (cocok untuk server/Raspberry Pi/VPS)")
     return parser.parse_args()
 
 
 def main() -> None:
-    global ESP32_IP, CONF_THRESH, IMG_SZ, USE_PIR_FUSION, manual_flash_override
+    global ESP32_IP, CONF_THRESH, IMG_SZ, USE_PIR_FUSION, manual_flash_override, HEADLESS_MODE
 
     args = parse_args()
     if args.ip:
@@ -2127,9 +2177,11 @@ def main() -> None:
         CONF_THRESH = args.conf
     if args.imgsz is not None:
         IMG_SZ = args.imgsz
+    if args.headless:
+        HEADLESS_MODE = True
 
-    if not ESP32_IP:
-        raise ValueError("ESP32_IP kosong! Isi ESP32_IP di file .env atau jalankan dengan --ip <IP_ESP32>.")
+    if not ESP32_IP and not ESP32_BASE_URL:
+        raise ValueError("ESP32_IP / ESP32_BASE_URL kosong! Isi di file .env atau jalankan dengan --ip <IP_ESP32>.")
 
     log_sistem("YOLO", f"Memuat model pose {POSE_MODEL_PATH} (conf={CONF_THRESH}, imgsz={IMG_SZ}, kpt_conf>={POSE_KEYPOINT_CONF})...")
     model = YOLO(POSE_MODEL_PATH)
@@ -2137,7 +2189,11 @@ def main() -> None:
     analyzer = PosePersonAnalyzer()
     pir_flash_ctrl = PirFlashCooldownController(cooldown_s=FLASH_PIR_COOLDOWN_S)
     conn_monitor = ConnectionMonitor(loss_threshold_s=CONNECTION_LOSS_ALERT_S)
-    cam = ESP32CameraReader(ESP32_IP)
+    cam = ESP32CameraReader(
+        ESP32_IP,
+        stream_url=get_esp32_stream_url(),
+        capture_url=f"{get_esp32_base_url()}/capture",
+    )
 
     def _tangani_perintah_aplikasi(cmd_name: str, arg_str: str) -> tuple[bool, str, dict]:
         ok_cmd, msg_cmd, extra_cmd = eksekusi_aksi_perintah(
@@ -2170,7 +2226,10 @@ def main() -> None:
     atur_flash_mode("auto", async_mode=True)
 
     log_sistem("SISTEM", "Menunggu frame pertama dari ESP32-CAM...")
-    print("Tombol Kontrol: [p] Mode Fusion/YOLO | [f] Toggle Flash | [a] Flash Auto | [b] Tes Buzzer | [s] Foto Manual | [u] Simpan Frame Uji | [q] Keluar")
+    if HEADLESS_MODE:
+        log_sistem("SISTEM", "Mode HEADLESS aktif (tanpa jendela GUI OpenCV). Tekan Ctrl+C untuk berhenti.")
+    else:
+        print("Tombol Kontrol: [p] Mode Fusion/YOLO | [f] Toggle Flash | [a] Flash Auto | [b] Tes Buzzer | [s] Foto Manual | [u] Simpan Frame Uji | [q] Keluar")
 
     total_event = 0
     fps_smooth = 0.0
@@ -2200,168 +2259,179 @@ def main() -> None:
                 log_sistem("REKAP", "Mengirim rekap otomatis pukul 21:00 ke Telegram...")
                 threading.Thread(target=kirim_pesan_telegram, args=(teks_rekap,), daemon=True).start()
 
-    while True:
-        now_mono = time.monotonic()
-        dt = now_mono - last_loop_ts
-        last_loop_ts = now_mono
-        if dt > 0:
-            inst_fps = 1.0 / dt
-            fps_smooth = inst_fps if fps_smooth == 0.0 else (0.85 * fps_smooth + 0.15 * inst_fps)
+    try:
+        while not stop_event.is_set():
+            now_mono = time.monotonic()
+            dt = now_mono - last_loop_ts
+            last_loop_ts = now_mono
+            if dt > 0:
+                inst_fps = 1.0 / dt
+                fps_smooth = inst_fps if fps_smooth == 0.0 else (0.85 * fps_smooth + 0.15 * inst_fps)
 
-        frame, frame_ts = cam.get_frame()
-        if frame is None:
+            frame, frame_ts = cam.get_frame()
+            if frame is None:
+                with state_lock:
+                    online_now = sensor_state["online"]
+                    runtime_state["fps"] = fps_smooth
+                    runtime_state["frame_age"] = None
+                    runtime_state["person_valid"] = False
+                    runtime_state["person_count"] = 0
+                    runtime_state["video_mode"] = cam.mode
+
+                _cek_koneksi_dan_rekap(now_mono, online_now, False)
+                fb_sync.publish_status(kumpulkan_status_firebase(settings_manager))
+
+                if HEADLESS_MODE:
+                    stop_event.wait(0.1)
+                else:
+                    blank = np.zeros((360, 640, 3), dtype=np.uint8)
+                    cv2.putText(blank, f"Menghubungkan ke ESP32-CAM ({ESP32_IP or ESP32_BASE_URL})...", (35, 160),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 220, 255), 2)
+                    cv2.putText(blank, f"Status: {cam.mode}", (35, 200),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
+                    cv2.imshow("ESP32-CAM YOLO + PIR Monitor", blank)
+                    if cv2.waitKey(100) & 0xFF == ord("q"):
+                        break
+                continue
+
+            frame_age = now_mono - frame_ts
+            frame_basi = frame_age > MAX_FRAME_AGE_S
+            raw_frame = frame.copy()
+
+            # Ambil status sensor terbaru
             with state_lock:
-                online_now = sensor_state["online"]
+                pir_aktif = sensor_state["pir"]
+                flash_on = sensor_state["flash"]
+                flash_mode_esp = sensor_state["flash_mode"]
+                online = sensor_state["online"]
+                fusion_mode = USE_PIR_FUSION
+                manual_flash = manual_flash_override or (flash_mode_esp in ("on", "off"))
+
+            _cek_koneksi_dan_rekap(now_mono, online, not frame_basi)
+            otomatis_aktif, status_oto_ket = settings_manager.apakah_otomatis_aktif()
+
+            # Ruangan gelap: PIR yang baru aktif menyalakan flash sebentar (jeda minimal 10 detik)
+            if pir_flash_ctrl.update(now_mono, pir_aktif, flash_on, manual_flash, otomatis_aktif):
+                log_sistem("FLASH", "PIR baru aktif -> nyalakan flash sebentar agar YOLO melihat (jeda >= 10s)")
+                atur_flash_mode("pulse", async_mode=True, pulse_ms=FLASH_PIR_DURATION_MS)
+
+            analysis = AnalysisResult(boxes=[], valid_person_count=0, alert_event=None, pir_within_window=False)
+
+            if frame_basi:
+                if last_yolo_log_key != ("PAUSE", "frame_basi"):
+                    log_sistem("YOLO", f"Analisis dijeda (frame basi {frame_age:.1f}s > {MAX_FRAME_AGE_S:.0f}s).")
+                    last_yolo_log_key = ("PAUSE", "frame_basi")
+            else:
+                # Satu alur analisis & tracking berjalan terus di kedua mode (tanpa kunci global)
+                results = model.track(
+                    raw_frame,
+                    persist=True,
+                    conf=CONF_THRESH,
+                    imgsz=IMG_SZ,
+                    verbose=False,
+                )
+                candidates = analyzer.extract_candidates(results[0] if results else None)
+                analysis = analyzer.process_candidates(
+                    candidates=candidates,
+                    now=now_mono,
+                    pir_active=pir_aktif,
+                    fusion_mode=fusion_mode,
+                    allow_alerts=otomatis_aktif,
+                )
+
+                status_summary = tuple((b.logical_id, b.status, b.reason) for b in analysis.boxes)
+                if last_yolo_log_key != status_summary:
+                    if analysis.boxes:
+                        ringkasan = "; ".join(f"ID#{b.logical_id} {b.reason} ({b.conf:.0%})" for b in analysis.boxes)
+                        log_sistem("YOLO", ringkasan)
+                    else:
+                        log_sistem("YOLO", "Tidak ada kandidat kotak.")
+                    last_yolo_log_key = status_summary
+
+            with state_lock:
                 runtime_state["fps"] = fps_smooth
-                runtime_state["frame_age"] = None
-                runtime_state["person_valid"] = False
-                runtime_state["person_count"] = 0
+                runtime_state["frame_age"] = frame_age
+                runtime_state["person_valid"] = analysis.valid_person_count > 0
+                runtime_state["person_count"] = analysis.valid_person_count
                 runtime_state["video_mode"] = cam.mode
 
-            _cek_koneksi_dan_rekap(now_mono, online_now, False)
             fb_sync.publish_status(kumpulkan_status_firebase(settings_manager))
 
-            blank = np.zeros((360, 640, 3), dtype=np.uint8)
-            cv2.putText(blank, f"Menghubungkan ke ESP32-CAM ({ESP32_IP})...", (35, 160),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 220, 255), 2)
-            cv2.putText(blank, f"Status: {cam.mode}", (35, 200),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
-            cv2.imshow("ESP32-CAM YOLO + PIR Monitor", blank)
-            if cv2.waitKey(100) & 0xFF == ord("q"):
-                break
-            continue
+            if analysis.alert_event is not None:
+                total_event += 1
+                dispatch_alert_event(
+                    event=analysis.alert_event,
+                    event_seq=total_event,
+                    raw_frame=raw_frame,
+                    cam=cam,
+                    db=history_db,
+                    manual_flash=manual_flash,
+                    flash_currently_on=flash_on,
+                    fb_sync=fb_sync,
+                )
 
-        frame_age = now_mono - frame_ts
-        frame_basi = frame_age > MAX_FRAME_AGE_S
-        raw_frame = frame.copy()
+            if HEADLESS_MODE:
+                stop_event.wait(0.01)
+                continue
 
-        # Ambil status sensor terbaru
-        with state_lock:
-            pir_aktif = sensor_state["pir"]
-            flash_on = sensor_state["flash"]
-            flash_mode_esp = sensor_state["flash_mode"]
-            online = sensor_state["online"]
-            fusion_mode = USE_PIR_FUSION
-            manual_flash = manual_flash_override or (flash_mode_esp in ("on", "off"))
-
-        _cek_koneksi_dan_rekap(now_mono, online, not frame_basi)
-        otomatis_aktif, status_oto_ket = settings_manager.apakah_otomatis_aktif()
-
-        # Ruangan gelap: PIR yang baru aktif menyalakan flash sebentar (jeda minimal 10 detik)
-        if pir_flash_ctrl.update(now_mono, pir_aktif, flash_on, manual_flash, otomatis_aktif):
-            log_sistem("FLASH", "PIR baru aktif -> nyalakan flash sebentar agar YOLO melihat (jeda >= 10s)")
-            atur_flash_mode("pulse", async_mode=True, pulse_ms=FLASH_PIR_DURATION_MS)
-
-        analysis = AnalysisResult(boxes=[], valid_person_count=0, alert_event=None, pir_within_window=False)
-
-        if frame_basi:
-            if last_yolo_log_key != ("PAUSE", "frame_basi"):
-                log_sistem("YOLO", f"Analisis dijeda (frame basi {frame_age:.1f}s > {MAX_FRAME_AGE_S:.0f}s).")
-                last_yolo_log_key = ("PAUSE", "frame_basi")
-        else:
-            # Satu alur analisis & tracking berjalan terus di kedua mode (tanpa kunci global)
-            results = model.track(
-                raw_frame,
-                persist=True,
-                conf=CONF_THRESH,
-                imgsz=IMG_SZ,
-                verbose=False,
-            )
-            candidates = analyzer.extract_candidates(results[0] if results else None)
-            analysis = analyzer.process_candidates(
-                candidates=candidates,
-                now=now_mono,
-                pir_active=pir_aktif,
+            # Lapisan Tampilan
+            gambar_kotak_analisis(frame, analysis.boxes)
+            gambar_hud_monitor(
+                frame_bgr=frame,
                 fusion_mode=fusion_mode,
-                allow_alerts=otomatis_aktif,
-            )
-
-            status_summary = tuple((b.logical_id, b.status, b.reason) for b in analysis.boxes)
-            if last_yolo_log_key != status_summary:
-                if analysis.boxes:
-                    ringkasan = "; ".join(f"ID#{b.logical_id} {b.reason} ({b.conf:.0%})" for b in analysis.boxes)
-                    log_sistem("YOLO", ringkasan)
-                else:
-                    log_sistem("YOLO", "Tidak ada kandidat kotak.")
-                last_yolo_log_key = status_summary
-
-        with state_lock:
-            runtime_state["fps"] = fps_smooth
-            runtime_state["frame_age"] = frame_age
-            runtime_state["person_valid"] = analysis.valid_person_count > 0
-            runtime_state["person_count"] = analysis.valid_person_count
-            runtime_state["video_mode"] = cam.mode
-
-        fb_sync.publish_status(kumpulkan_status_firebase(settings_manager))
-
-        if analysis.alert_event is not None:
-            total_event += 1
-            dispatch_alert_event(
-                event=analysis.alert_event,
-                event_seq=total_event,
-                raw_frame=raw_frame,
-                cam=cam,
-                db=history_db,
+                otomatis_aktif=otomatis_aktif,
+                status_oto_ket=status_oto_ket,
+                video_mode=cam.mode,
+                fps_smooth=fps_smooth,
+                frame_age=frame_age,
+                frame_basi=frame_basi,
+                pir_aktif=pir_aktif,
+                flash_on=flash_on,
                 manual_flash=manual_flash,
-                flash_currently_on=flash_on,
-                fb_sync=fb_sync,
+                valid_person_count=analysis.valid_person_count,
+                online=online,
             )
 
-        # Lapisan Tampilan
-        gambar_kotak_analisis(frame, analysis.boxes)
-        gambar_hud_monitor(
-            frame_bgr=frame,
-            fusion_mode=fusion_mode,
-            otomatis_aktif=otomatis_aktif,
-            status_oto_ket=status_oto_ket,
-            video_mode=cam.mode,
-            fps_smooth=fps_smooth,
-            frame_age=frame_age,
-            frame_basi=frame_basi,
-            pir_aktif=pir_aktif,
-            flash_on=flash_on,
-            manual_flash=manual_flash,
-            valid_person_count=analysis.valid_person_count,
-            online=online,
-        )
+            cv2.imshow("ESP32-CAM YOLO + PIR Monitor", frame)
 
-        cv2.imshow("ESP32-CAM YOLO + PIR Monitor", frame)
-
-        # Kontrol Keyboard
-        key = cv2.waitKey(1) & 0xFF
-        if key == ord("q"):
-            break
-        elif key == ord("p"):
-            with state_lock:
-                USE_PIR_FUSION = not USE_PIR_FUSION
-                mode_baru = "PIR + YOLO Fusion" if USE_PIR_FUSION else "YOLO Only"
-            log_sistem("KONTROL", f"Mode diubah ke: {mode_baru}")
-        elif key == ord("f"):
-            target_mode = "off" if flash_on else "on"
-            atur_flash_mode(target_mode, async_mode=True)
-            log_sistem("KONTROL", f"Flash manual -> {target_mode.upper()}")
-        elif key == ord("a"):
-            atur_flash_mode("auto", async_mode=True)
-            log_sistem("KONTROL", "Flash dikembalikan ke mode otomatis (PIR + YOLO).")
-        elif key == ord("b"):
-            bunyikan_buzzer(
-                n=MANUAL_BUZZER_N,
-                on_ms=MANUAL_BUZZER_ON_MS,
-                off_ms=MANUAL_BUZZER_OFF_MS,
-                async_mode=True,
-            )
-            log_sistem("KONTROL", "Tes buzzer 3 kali pendek dikirim.")
-        elif key == ord("s"):
-            jam_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S WIB")
-            kirim_foto_telegram(frame.copy(), f"Foto Manual dari Monitor YOLO\nWaktu: {jam_str}")
-        elif key == ord("u"):
-            saved_path = simpan_frame_uji(raw_frame)
-            log_sistem("UJI", f"Frame uji mentah disimpan ke {saved_path}")
+            # Kontrol Keyboard
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
+                break
+            elif key == ord("p"):
+                with state_lock:
+                    USE_PIR_FUSION = not USE_PIR_FUSION
+                    mode_baru = "PIR + YOLO Fusion" if USE_PIR_FUSION else "YOLO Only"
+                log_sistem("KONTROL", f"Mode diubah ke: {mode_baru}")
+            elif key == ord("f"):
+                target_mode = "off" if flash_on else "on"
+                atur_flash_mode(target_mode, async_mode=True)
+                log_sistem("KONTROL", f"Flash manual -> {target_mode.upper()}")
+            elif key == ord("a"):
+                atur_flash_mode("auto", async_mode=True)
+                log_sistem("KONTROL", "Flash dikembalikan ke mode otomatis (PIR + YOLO).")
+            elif key == ord("b"):
+                bunyikan_buzzer(
+                    n=MANUAL_BUZZER_N,
+                    on_ms=MANUAL_BUZZER_ON_MS,
+                    off_ms=MANUAL_BUZZER_OFF_MS,
+                    async_mode=True,
+                )
+                log_sistem("KONTROL", "Tes buzzer 3 kali pendek dikirim.")
+            elif key == ord("s"):
+                jam_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S WIB")
+                kirim_foto_telegram(frame.copy(), f"Foto Manual dari Monitor YOLO\nWaktu: {jam_str}")
+            elif key == ord("u"):
+                saved_path = simpan_frame_uji(raw_frame)
+                log_sistem("UJI", f"Frame uji mentah disimpan ke {saved_path}")
+    except KeyboardInterrupt:
+        log_sistem("SISTEM", "Program dihentikan pengguna (Ctrl+C).")
 
     stop_event.set()
     fb_sync.shutdown()
     atur_flash_mode("auto", async_mode=False)
-    cv2.destroyAllWindows()
+    if not HEADLESS_MODE:
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":

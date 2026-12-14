@@ -1,0 +1,20 @@
+[Unit]
+Description=Sistem Keamanan Ruangan ESP32-CAM + YOLOv8-Pose (Headless)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Sesuaikan User dan path WorkingDirectory dengan akun Linux VPS Anda
+User=ubuntu
+WorkingDirectory=/home/ubuntu/UAS-IOT
+Environment=HEADLESS=true
+Environment=TZ=Asia/Jakarta
+ExecStart=/home/ubuntu/UAS-IOT/venv/bin/python /home/ubuntu/UAS-IOT/monitor_yolo_pir.py --headless
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

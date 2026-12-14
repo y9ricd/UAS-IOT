@@ -1,0 +1,14 @@
+# Dependency Python untuk server Linux / VPS (tanpa GUI OpenCV)
+# PyTorch CPU-only diinstal lebih dulu agar ukuran image jauh lebih kecil (~200 MB vs ~2.5 GB CUDA)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+
+ultralytics>=8.3.0
+opencv-python-headless>=4.9.0
+requests>=2.31.0
+numpy>=1.26.0
+python-dotenv>=1.0.0
+firebase-admin>=6.5.0
+fastapi>=0.115.0
+uvicorn>=0.32.0

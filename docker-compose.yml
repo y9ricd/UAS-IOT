@@ -1,0 +1,22 @@
+services:
+  keamanan-iot:
+    build: .
+    container_name: keamanan-iot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - HEADLESS=true
+      - DATA_DIR=/app/data
+      - FIREBASE_CRED_PATH=/app/secrets/serviceAccountKey.json
+      - TZ=Asia/Jakarta
+    volumes:
+      # Mount kunci Firebase secara read-only (jangan masukkan ke image)
+      - ./serviceAccountKey.json:/app/secrets/serviceAccountKey.json:ro
+      # Simpan database SQLite, pengaturan jadwal, & foto riwayat secara persisten
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -4,11 +4,24 @@
 #include "esp_system.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/soc.h"
+#include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 
 // ================= KONFIGURASI WIFI =================
 const char *ssid = "forad";
 const char *password = "12345678";
+
+// ================= KONFIGURASI CLOUD VPS (CARA B2 - OPSIONAL) =================
+// Isi URL Cloud Server Anda (mis. "https://iot.domain-anda.com" atau "http://<IP_VPS>:8000")
+// dan kunci rahasia CLOUD_DEVICE_KEY yang sama dengan file .env di VPS.
+// Biarkan kosong "" jika memakai mode lokal atau Cloudflare Tunnel (Cara B1).
+const char *cloudServerUrl = "";
+const char *cloudDeviceKey = "";
+const unsigned long CLOUD_HEARTBEAT_INTERVAL_MS = 1000;
+const unsigned long CLOUD_HTTP_TIMEOUT_MS = 4000;
+const unsigned long CLOUD_CAPTURE_WARMUP_MS = 750;
+volatile unsigned long cloudFrameIntervalMs = 900;
 
 // ================= KONFIGURASI PIN (TETAP) =================
 #define PIR_PIN 13
@@ -254,8 +267,8 @@ void updateFlashControl(unsigned long now) {
   }
 }
 
-// ================= HANDLER API (PORT 80) =================
-static esp_err_t status_handler(httpd_req_t *req) {
+// ================= HELPER BERSAMA (LOKAL & CLOUD B2) =================
+String buildStatusJson() {
   unsigned long now = millis();
   bool pirRaw = (digitalRead(PIR_PIN) == HIGH);
   bool pirHold =
@@ -282,6 +295,84 @@ static esp_err_t status_handler(httpd_req_t *req) {
   json += "\"uptime_ms\":" + String(now) + ",";
   json += "\"rssi\":" + String(WiFi.RSSI());
   json += "}";
+  return json;
+}
+
+void triggerBuzzerPattern(int count, int onMs, int offMs) {
+  count = constrain(count, 1, 10);
+  onMs = constrain(onMs, 50, 3000);
+  offMs = constrain(offMs, 50, 3000);
+
+  portENTER_CRITICAL(&buzzerMux);
+  buzzerOnMs = (unsigned long)onMs;
+  buzzerOffMs = (unsigned long)offMs;
+  buzzerRemainingBeeps = count;
+  buzzerPinOn = true;
+  buzzerStepMs = millis();
+  buzzerPatternActive = true;
+  digitalWrite(BUZZER_PIN, HIGH);
+  portEXIT_CRITICAL(&buzzerMux);
+}
+
+void applyFlashStateCommand(const char *val, unsigned long msVal, bool hasMs) {
+  unsigned long now = millis();
+  if (strcmp(val, "on") == 0 || strcmp(val, "1") == 0) {
+    portENTER_CRITICAL(&flashMux);
+    flashMode = FLASH_MANUAL_ON;
+    flashAutoActive = false;
+    flashPulseActive = false;
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "off") == 0 || strcmp(val, "0") == 0) {
+    portENTER_CRITICAL(&flashMux);
+    flashMode = FLASH_MANUAL_OFF;
+    flashAutoActive = false;
+    flashPulseActive = false;
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "auto") == 0) {
+    portENTER_CRITICAL(&flashMux);
+    flashMode = FLASH_AUTO;
+    flashAutoActive = false;
+    flashPulseActive = false;
+    setFlashReason("AUTO_SIAP");
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "auto_on") == 0) {
+    unsigned long autoMs =
+        hasMs ? (unsigned long)constrain((long)msVal, 1000L, 15000L)
+              : FLASH_AUTO_SAFETY_MS;
+    portENTER_CRITICAL(&flashMux);
+    if (flashMode == FLASH_AUTO) {
+      flashAutoActive = true;
+      flashAutoOffMs = now + autoMs;
+      setFlashReason("AUTO_PIR_YOLO");
+    }
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "auto_off") == 0) {
+    portENTER_CRITICAL(&flashMux);
+    if (flashMode == FLASH_AUTO) {
+      flashAutoActive = false;
+      setFlashReason("AUTO_SELESAI");
+    }
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "pulse") == 0) {
+    unsigned long pulseMs =
+        hasMs ? (unsigned long)constrain((long)msVal, 300L, 5000L) : 1600;
+    portENTER_CRITICAL(&flashMux);
+    flashPulseActive = true;
+    flashPulseOffMs = now + pulseMs;
+    portEXIT_CRITICAL(&flashMux);
+  } else if (strcmp(val, "pulse_end") == 0) {
+    portENTER_CRITICAL(&flashMux);
+    flashPulseActive = false;
+    setFlashReason("PULSE_FOTO_SELESAI");
+    portEXIT_CRITICAL(&flashMux);
+  }
+
+  updateFlashControl(now);
+}
+
+// ================= HANDLER API (PORT 80) =================
+static esp_err_t status_handler(httpd_req_t *req) {
+  String json = buildStatusJson();
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Connection", "close");
@@ -309,15 +400,7 @@ static esp_err_t buzzer_handler(httpd_req_t *req) {
     }
   }
 
-  portENTER_CRITICAL(&buzzerMux);
-  buzzerOnMs = (unsigned long)onMs;
-  buzzerOffMs = (unsigned long)offMs;
-  buzzerRemainingBeeps = count;
-  buzzerPinOn = true;
-  buzzerStepMs = millis();
-  buzzerPatternActive = true;
-  digitalWrite(BUZZER_PIN, HIGH);
-  portEXIT_CRITICAL(&buzzerMux);
+  triggerBuzzerPattern(count, onMs, offMs);
 
   String resp = "{\"ok\":true,\"n\":" + String(count) +
                 ",\"on_ms\":" + String(onMs) + ",\"off_ms\":" + String(offMs) +
@@ -329,69 +412,15 @@ static esp_err_t buzzer_handler(httpd_req_t *req) {
 
 static esp_err_t flash_handler(httpd_req_t *req) {
   char query[64], val[16], msVal[16];
-  unsigned long now = millis();
 
   if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
     if (httpd_query_key_value(query, "state", val, sizeof(val)) == ESP_OK) {
-      if (strcmp(val, "on") == 0 || strcmp(val, "1") == 0) {
-        portENTER_CRITICAL(&flashMux);
-        flashMode = FLASH_MANUAL_ON;
-        flashAutoActive = false;
-        flashPulseActive = false;
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "off") == 0 || strcmp(val, "0") == 0) {
-        portENTER_CRITICAL(&flashMux);
-        flashMode = FLASH_MANUAL_OFF;
-        flashAutoActive = false;
-        flashPulseActive = false;
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "auto") == 0) {
-        portENTER_CRITICAL(&flashMux);
-        flashMode = FLASH_AUTO;
-        flashAutoActive = false;
-        flashPulseActive = false;
-        setFlashReason("AUTO_SIAP");
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "auto_on") == 0) {
-        unsigned long autoMs = FLASH_AUTO_SAFETY_MS;
-        if (httpd_query_key_value(query, "ms", msVal, sizeof(msVal)) ==
-            ESP_OK) {
-          autoMs = (unsigned long)constrain(atoi(msVal), 1000, 15000);
-        }
-        portENTER_CRITICAL(&flashMux);
-        if (flashMode == FLASH_AUTO) {
-          flashAutoActive = true;
-          flashAutoOffMs = now + autoMs;
-          setFlashReason("AUTO_PIR_YOLO");
-        }
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "auto_off") == 0) {
-        portENTER_CRITICAL(&flashMux);
-        if (flashMode == FLASH_AUTO) {
-          flashAutoActive = false;
-          setFlashReason("AUTO_SELESAI");
-        }
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "pulse") == 0) {
-        unsigned long pulseMs = 1600;
-        if (httpd_query_key_value(query, "ms", msVal, sizeof(msVal)) ==
-            ESP_OK) {
-          pulseMs = (unsigned long)constrain(atoi(msVal), 300, 5000);
-        }
-        portENTER_CRITICAL(&flashMux);
-        flashPulseActive = true;
-        flashPulseOffMs = now + pulseMs;
-        portEXIT_CRITICAL(&flashMux);
-      } else if (strcmp(val, "pulse_end") == 0) {
-        portENTER_CRITICAL(&flashMux);
-        flashPulseActive = false;
-        setFlashReason("PULSE_FOTO_SELESAI");
-        portEXIT_CRITICAL(&flashMux);
-      }
+      bool hasMs =
+          (httpd_query_key_value(query, "ms", msVal, sizeof(msVal)) == ESP_OK);
+      unsigned long parsedMs = hasMs ? (unsigned long)atol(msVal) : 0;
+      applyFlashStateCommand(val, parsedMs, hasMs);
     }
   }
-
-  updateFlashControl(now);
 
   portENTER_CRITICAL(&flashMux);
   bool isFlashOn = flashState;
@@ -515,6 +544,202 @@ void startServers() {
   }
 }
 
+// ================= MODE CLOUD VPS PUSH/PULL (CARA B2) =================
+bool beginCloudHttp(HTTPClient &http, WiFiClient &plainClient,
+                    WiFiClientSecure &tlsClient, const String &url) {
+  http.setReuse(false);
+  http.setTimeout(CLOUD_HTTP_TIMEOUT_MS);
+  if (url.startsWith("https://")) {
+    tlsClient.setInsecure();
+    return http.begin(tlsClient, url);
+  }
+  return http.begin(plainClient, url);
+}
+
+bool uploadFrameToCloud(const char *reqId, bool flashUsed) {
+  if (WiFi.status() != WL_CONNECTED || cloudServerUrl[0] == '\0') {
+    return false;
+  }
+
+  uint8_t *bufCopy = NULL;
+  size_t bufLen = 0;
+
+  if (xSemaphoreTake(cameraMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb && fb->len > 0) {
+      bufLen = fb->len;
+      bufCopy = (uint8_t *)(psramFound() ? ps_malloc(bufLen) : malloc(bufLen));
+      if (bufCopy) {
+        memcpy(bufCopy, fb->buf, bufLen);
+      }
+      esp_camera_fb_return(fb);
+    } else if (fb) {
+      esp_camera_fb_return(fb);
+    }
+    xSemaphoreGive(cameraMutex);
+  }
+
+  if (!bufCopy || bufLen == 0) {
+    if (bufCopy)
+      free(bufCopy);
+    return false;
+  }
+
+  String baseUrl = String(cloudServerUrl);
+  while (baseUrl.endsWith("/")) {
+    baseUrl.remove(baseUrl.length() - 1);
+  }
+  String url = baseUrl + "/api/device/frame";
+
+  HTTPClient http;
+  WiFiClient plainClient;
+  WiFiClientSecure tlsClient;
+  bool ok = false;
+
+  if (beginCloudHttp(http, plainClient, tlsClient, url)) {
+    http.addHeader("Content-Type", "image/jpeg");
+    http.addHeader("X-Device-Key", cloudDeviceKey);
+    if (reqId && reqId[0] != '\0') {
+      http.addHeader("X-Capture-Req-Id", reqId);
+    }
+    http.addHeader("X-Flash-Used", flashUsed ? "1" : "0");
+    int code = http.POST(bufCopy, bufLen);
+    ok = (code >= 200 && code < 300);
+    if (!ok) {
+      Serial.printf("[CLOUD] Gagal upload frame (HTTP %d)\n", code);
+    }
+    http.end();
+  }
+
+  free(bufCopy);
+  return ok;
+}
+
+void handleCloudCaptureCommand(bool withFlash, const String &reqId) {
+  portENTER_CRITICAL(&flashMux);
+  bool alreadyOn = flashState;
+  portEXIT_CRITICAL(&flashMux);
+
+  bool needPulse = withFlash && !alreadyOn;
+  if (needPulse) {
+    applyFlashStateCommand("pulse", 2400, true);
+    vTaskDelay(pdMS_TO_TICKS(CLOUD_CAPTURE_WARMUP_MS));
+  }
+
+  // Buang 1 frame lama di buffer kamera agar eksposur setelah flash segar
+  if (xSemaphoreTake(cameraMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    camera_fb_t *stale = esp_camera_fb_get();
+    if (stale) {
+      esp_camera_fb_return(stale);
+    }
+    xSemaphoreGive(cameraMutex);
+  }
+
+  uploadFrameToCloud(reqId.c_str(), needPulse);
+
+  if (needPulse) {
+    applyFlashStateCommand("pulse_end", 0, false);
+  }
+}
+
+void processCloudResponseLines(const String &body) {
+  int startIdx = 0;
+  int len = body.length();
+  while (startIdx < len) {
+    int nlIdx = body.indexOf('\n', startIdx);
+    String line =
+        (nlIdx == -1) ? body.substring(startIdx) : body.substring(startIdx, nlIdx);
+    startIdx = (nlIdx == -1) ? len : (nlIdx + 1);
+    line.trim();
+    if (line.length() == 0)
+      continue;
+
+    if (line.startsWith("FRAME_INTERVAL_MS=")) {
+      long iv = line.substring(18).toInt();
+      cloudFrameIntervalMs = (unsigned long)constrain(iv, 350L, 10000L);
+    } else if (line.startsWith("CMD buzzer ")) {
+      int n = 3, onMs = 100, offMs = 100;
+      if (sscanf(line.c_str(), "CMD buzzer %d %d %d", &n, &onMs, &offMs) >= 1) {
+        Serial.printf("[CLOUD] CMD buzzer n=%d on=%d off=%d\n", n, onMs, offMs);
+        triggerBuzzerPattern(n, onMs, offMs);
+      }
+    } else if (line.startsWith("CMD flash ")) {
+      char stateBuf[16] = {0};
+      long msVal = 0;
+      int parsed =
+          sscanf(line.c_str(), "CMD flash %15s %ld", stateBuf, &msVal);
+      if (parsed >= 1) {
+        Serial.printf("[CLOUD] CMD flash state=%s ms=%ld\n", stateBuf, msVal);
+        applyFlashStateCommand(stateBuf, (unsigned long)max(0L, msVal),
+                               parsed >= 2 && msVal > 0);
+      }
+    } else if (line.startsWith("CMD capture ")) {
+      int wf = 1;
+      char reqIdBuf[32] = "manual";
+      sscanf(line.c_str(), "CMD capture %d %31s", &wf, reqIdBuf);
+      Serial.printf("[CLOUD] CMD capture flash=%d req=%s\n", wf, reqIdBuf);
+      handleCloudCaptureCommand(wf != 0, String(reqIdBuf));
+    }
+  }
+}
+
+void cloudSyncTask(void *pvParameters) {
+  (void)pvParameters;
+  unsigned long lastHeartbeatMs = 0;
+  unsigned long lastFrameMs = 0;
+  int lastSentPir = -1;
+
+  String baseUrl = String(cloudServerUrl);
+  while (baseUrl.endsWith("/")) {
+    baseUrl.remove(baseUrl.length() - 1);
+  }
+  String heartbeatUrl = baseUrl + "/api/device/heartbeat?format=lines";
+
+  Serial.println("[CLOUD] Mode Cloud VPS (Cara B2) aktif -> " + baseUrl);
+
+  while (true) {
+    if (WiFi.status() != WL_CONNECTED) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+
+    unsigned long now = millis();
+    int curPir = (digitalRead(PIR_PIN) == HIGH) ? 1 : 0;
+    bool pirChanged = (lastSentPir != -1 && curPir != lastSentPir);
+
+    if (pirChanged || (now - lastHeartbeatMs >= CLOUD_HEARTBEAT_INTERVAL_MS)) {
+      lastHeartbeatMs = now;
+      lastSentPir = curPir;
+
+      HTTPClient http;
+      WiFiClient plainClient;
+      WiFiClientSecure tlsClient;
+      if (beginCloudHttp(http, plainClient, tlsClient, heartbeatUrl)) {
+        http.addHeader("Content-Type", "application/json");
+        http.addHeader("X-Device-Key", cloudDeviceKey);
+        String payload = buildStatusJson();
+        int code = http.POST(payload);
+        if (code == 200) {
+          String respBody = http.getString();
+          http.end();
+          processCloudResponseLines(respBody);
+        } else {
+          Serial.printf("[CLOUD] Gagal heartbeat (HTTP %d)\n", code);
+          http.end();
+        }
+      }
+    }
+
+    now = millis();
+    if (now - lastFrameMs >= cloudFrameIntervalMs) {
+      lastFrameMs = now;
+      uploadFrameToCloud("", false);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
 void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
   Serial.begin(115200);
@@ -574,7 +799,14 @@ void setup() {
   bool initPir = (digitalRead(PIR_PIN) == HIGH);
   lastPirLogged = initPir ? 1 : 0;
   Serial.println(initPir ? "PIR: GERAK TERDETEKSI" : "PIR: TIDAK ADA GERAKAN");
-  Serial.println("ESP32-CAM Siap dihubungkan ke Python YOLO!");
+
+  if (cloudServerUrl[0] != '\0') {
+    xTaskCreatePinnedToCore(cloudSyncTask, "cloudSync", 10240, NULL, 1, NULL,
+                            0);
+    Serial.println("ESP32-CAM Siap terhubung langsung ke Cloud Server (Cara B2)!");
+  } else {
+    Serial.println("ESP32-CAM Siap dihubungkan ke Python YOLO!");
+  }
 }
 
 void updatePirStatus(unsigned long now) {
