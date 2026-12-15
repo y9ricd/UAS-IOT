@@ -43,7 +43,9 @@ CLOUD_PUBLIC_URL = os.getenv("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
 LIVE_VIEW_TOKEN = os.getenv("LIVE_VIEW_TOKEN", "").strip() or secrets.token_urlsafe(18)
 CLOUD_ESP32_TIMEOUT_S = float(os.getenv("CLOUD_ESP32_TIMEOUT_S", "12.0"))
 CLOUD_FRAME_INTERVAL_IDLE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_IDLE_MS", "900"))
-CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "450"))
+CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "300"))
+CLOUD_FRAME_INTERVAL_LIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_LIVE_MS", "120"))
+CLOUD_LIVE_VIEW_HOLD_S = float(os.getenv("CLOUD_LIVE_VIEW_HOLD_S", "6.0"))
 CLOUD_MAX_FRAME_BYTES = int(os.getenv("CLOUD_MAX_FRAME_BYTES", str(512 * 1024)))  # Maks 512 KB per JPEG
 
 
@@ -54,12 +56,14 @@ class CloudDeviceBridge:
         self.esp32_timeout_s = float(esp32_timeout_s)
         self._lock = threading.Lock()
 
-        # Frame terbaru dari ESP32 (mentah & versi ber-kotak YOLO)
+        # Frame terbaru dari ESP32 (mentah, cache JPEG, & versi ber-kotak YOLO)
         self._frame: Any = None
-        self._annotated_frame: Any = None
+        self._raw_jpeg: bytes | None = None
+        self._annotated_jpeg: bytes | None = None
         self._frame_ts: float = 0.0
         self._frame_seq: int = 0
         self._frame_ready = threading.Event()
+        self._last_live_view_mono: float = 0.0
 
         # Status heartbeat ESP32
         self._last_heartbeat_mono: float = 0.0
@@ -129,8 +133,18 @@ class CloudDeviceBridge:
         for ev in ack_events:
             ev.set()
 
-        frame_interval = CLOUD_FRAME_INTERVAL_ACTIVE_MS if pir_val else CLOUD_FRAME_INTERVAL_IDLE_MS
+        live_active = (now_mono - self._last_live_view_mono) <= CLOUD_LIVE_VIEW_HOLD_S
+        if live_active:
+            frame_interval = CLOUD_FRAME_INTERVAL_LIVE_MS
+        elif pir_val:
+            frame_interval = CLOUD_FRAME_INTERVAL_ACTIVE_MS
+        else:
+            frame_interval = CLOUD_FRAME_INTERVAL_IDLE_MS
         return cmds_to_send, frame_interval
+
+    def mark_live_viewer_active(self) -> None:
+        with self._lock:
+            self._last_live_view_mono = time.monotonic()
 
     def ingest_frame(
         self,
@@ -151,6 +165,7 @@ class CloudDeviceBridge:
         waiter_ev: threading.Event | None = None
         with self._lock:
             self._frame = frm
+            self._raw_jpeg = bytes(jpeg_bytes)
             self._frame_ts = now_mono
             self._frame_seq += 1
             self._last_heartbeat_mono = now_mono
@@ -170,18 +185,25 @@ class CloudDeviceBridge:
             waiter_ev.set()
         return True
 
-    def set_annotated_frame(self, annotated_bgr) -> None:
+    def set_annotated_frame(self, annotated_bgr, quality: int = 72) -> None:
         if annotated_bgr is None:
             return
+        ok, buf = cv2.imencode(".jpg", annotated_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+        if not ok:
+            return
         with self._lock:
-            self._annotated_frame = annotated_bgr.copy()
+            self._annotated_jpeg = buf.tobytes()
 
     def get_live_jpeg(self, annotated: bool = True, quality: int = 72) -> bytes | None:
         with self._lock:
-            src = self._annotated_frame if (annotated and self._annotated_frame is not None) else self._frame
-            if src is None:
+            self._last_live_view_mono = time.monotonic()
+            if annotated and self._annotated_jpeg is not None:
+                return self._annotated_jpeg
+            if self._raw_jpeg is not None:
+                return self._raw_jpeg
+            if self._frame is None:
                 return None
-            frm = src.copy()
+            frm = self._frame.copy()
         ok, buf = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
         return buf.tobytes() if ok else None
 
@@ -933,7 +955,7 @@ def live_stream(
                     + jpeg
                     + b"\r\n"
                 )
-            time.sleep(0.45)
+            time.sleep(0.15)
 
     return StreamingResponse(
         _mjpeg_generator(),

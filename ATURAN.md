@@ -81,7 +81,7 @@ Dokumen ini menjadi pedoman kerja dan daftar periksa kemajuan proyek **Sistem Ke
   - **Cara Mengetes:** Jalankan sistem terhubung Firebase, picu PIR/flash/deteksi orang, lalu cek Firebase Console dan file repo.
   - **Hasil yang Diharapkan:** Status sensor dan log/foto deteksi masuk real-time ke Firebase, tanpa kredensial terbuka di repo/dokumen.
 
-- [~] **3.2 Aplikasi Flutter menampilkan status, riwayat deteksi, dan kontrol perangkat**
+- [x] **3.2 Aplikasi Flutter menampilkan status, riwayat deteksi, dan kontrol perangkat**
   - **Cara Mengetes:** Buka aplikasi Flutter, cek status sensor/riwayat deteksi, lalu tekan tombol kontrol flash/buzzer/mode.
   - **Hasil yang Diharapkan:** Status & riwayat tampil sesuai kondisi alat dan tombol kontrol mengubah status ESP32/Python.
 
@@ -97,7 +97,7 @@ Dokumen ini menjadi pedoman kerja dan daftar periksa kemajuan proyek **Sistem Ke
 
 ### Tahap 5: Video langsung lewat Cloudflare (opsional)
 
-- [~] **5.1 Live stream video dapat diakses dari luar jaringan lokal lewat Cloudflare Tunnel**
+- [x] **5.1 Live stream video dapat diakses dari luar jaringan lokal lewat Cloudflare Tunnel**
   - **Cara Mengetes:** Jalankan `cloudflared`, lalu buka URL stream HTTPS dari HP memakai paket data seluler (di luar WiFi lokal).
   - **Hasil yang Diharapkan:** Live video ESP32-CAM tampil lancar dari luar jaringan lokal.
 

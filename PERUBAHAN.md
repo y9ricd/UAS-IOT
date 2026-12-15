@@ -635,3 +635,20 @@ Berdasarkan hasil pengujian di alat nyata:
   - [Keamanan_IoT_Colab.ipynb](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Keamanan_IoT_Colab.ipynb): Sel 4 otomatis mendaftarkan URL `trycloudflare.com` ke `cloud_server.py` dan menampilkan link `Live Stream` browser.
   - [system_status.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/models/system_status.dart), [live_camera_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/live_camera_screen.dart), [home_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/home_screen.dart), dan [widget_test.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/test/widget_test.dart): menambahkan tab **`Live`** di aplikasi Flutter dengan pemutaran frame tanpa kedip (`gaplessPlayback: true`), tombol **Putar/Jeda**, toggle **Kotak YOLO**, zoom **Layar Penuh**, opsi **URL Manual** (untuk mode LAN lokal), dan tombol kontrol cepat (`/foto`, `/flash_*`, `/buzzer`, `/mode`).
   - Checklist `5.1` di [ATURAN.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/ATURAN.md) ditandai `[~]` menunggu uji alat nyata.
+
+
+---
+
+## Pembaruan Optimasi Kelancaran Live Kamera (Keep-Alive & Adaptive FPS)
+
+### U. `sketch_dec10a.ino`, `cloud_server.py`, & `live_camera_screen.dart`
+
+#### 34. Pengurangan Lag Live Kamera (HTTPS Keep-Alive ESP32 + Adaptive 120 ms Live Interval + Persistent HttpClient Flutter)
+- **File Diubah:** [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino), [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py), [live_camera_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/live_camera_screen.dart)
+- **Penyebab Lag Sebelumnya:**
+  - ESP32 membuka koneksi HTTPS TLS baru di setiap frame (`http.setReuse(false)` -> +600–1200 ms handshake per frame) dan interval default `900 ms` (~0,6–1 FPS).
+  - Flutter juga membuat `HttpClient` baru tiap `550 ms` (ulang TLS handshake tiap frame).
+- **Sesudah:**
+  - **ESP32 (`cloudSyncTask`):** memakai satu koneksi `HTTPClient` + `WiFiClientSecure` persisten (`setReuse(true)` + `Connection: keep-alive`) dan batas bawah interval diturunkan ke `80 ms` (`vTaskDelay(15 ms)`).
+  - **Cloud Server (`cloud_server.py`):** saat tab `Live` aplikasi dibuka (terdeteksi dari hit `/api/live/frame` dalam 6 detik terakhir), server otomatis memerintahkan ESP32 mempercepat upload ke `FRAME_INTERVAL_MS=120`, sekaligus meng-cache byte JPEG mentah & ber-kotak YOLO agar tidak encode ulang tiap request.
+  - **Flutter (`LiveCameraScreen`):** memakai satu `HttpClient` persisten dengan `keep-alive` dan loop adaptif (jeda `80 ms` setelah frame sebelumnya selesai).

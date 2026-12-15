@@ -31,10 +31,12 @@ class LiveCameraScreen extends StatefulWidget {
 }
 
 class _LiveCameraScreenState extends State<LiveCameraScreen> {
-  Timer? _pollTimer;
+  Timer? _nextFetchTimer;
+  HttpClient? _httpClient;
   bool _isPlaying = true;
   bool _showYoloOverlay = true;
   bool _fetching = false;
+  bool _disposed = false;
   String? _customUrl;
 
   Uint8List? _currentBytes;
@@ -45,7 +47,10 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
   @override
   void initState() {
     super.initState();
-    _startPolling();
+    _httpClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..idleTimeout = const Duration(seconds: 15);
+    _scheduleNextFetch(Duration.zero);
   }
 
   @override
@@ -54,13 +59,15 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
     if (oldWidget.status?.liveUrl != widget.status?.liveUrl &&
         _isPlaying &&
         _currentBytes == null) {
-      _fetchOnce();
+      _scheduleNextFetch(Duration.zero);
     }
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _disposed = true;
+    _nextFetchTimer?.cancel();
+    _httpClient?.close(force: true);
     super.dispose();
   }
 
@@ -77,14 +84,18 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
     return widget.status?.liveToken;
   }
 
-  void _startPolling() {
-    _pollTimer?.cancel();
-    _fetchOnce();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 550), (_) {
-      if (_isPlaying) {
-        _fetchOnce();
-      }
-    });
+  void _scheduleNextFetch(Duration delay) {
+    if (_disposed || !_isPlaying) return;
+    _nextFetchTimer?.cancel();
+    if (delay == Duration.zero) {
+      _fetchOnce();
+    } else {
+      _nextFetchTimer = Timer(delay, () {
+        if (!_disposed && _isPlaying) {
+          _fetchOnce();
+        }
+      });
+    }
   }
 
   Uri? _buildRequestUri() {
@@ -103,38 +114,40 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
   }
 
   Future<Uint8List?> _defaultFetchFrame(Uri uri, String? token) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 4);
-    try {
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
-      if (token != null && token.isNotEmpty) {
-        req.headers.set('X-Live-Token', token);
-      }
-      final resp = await req.close().timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200) {
-        throw HttpException('HTTP ${resp.statusCode}');
-      }
-      final chunks = BytesBuilder(copy: false);
-      await for (final part in resp) {
-        chunks.add(part);
-      }
-      final bytes = chunks.takeBytes();
-      return bytes.isEmpty ? null : bytes;
-    } finally {
-      client.close(force: true);
+    final client = _httpClient;
+    if (client == null) return null;
+    final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
+    req.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
+    if (token != null && token.isNotEmpty) {
+      req.headers.set('X-Live-Token', token);
     }
+    final resp = await req.close().timeout(const Duration(seconds: 5));
+    if (resp.statusCode != 200) {
+      await resp.drain<void>();
+      throw HttpException('HTTP ${resp.statusCode}');
+    }
+    final chunks = BytesBuilder(copy: false);
+    await for (final part in resp) {
+      chunks.add(part);
+    }
+    final bytes = chunks.takeBytes();
+    return bytes.isEmpty ? null : bytes;
   }
 
   Future<void> _fetchOnce() async {
-    if (_fetching || !mounted) return;
+    if (_fetching || _disposed || !mounted) return;
     final uri = _buildRequestUri();
-    if (uri == null) return;
+    if (uri == null) {
+      _scheduleNextFetch(const Duration(milliseconds: 800));
+      return;
+    }
 
     _fetching = true;
+    var hadError = false;
     try {
       final fetcher = widget.frameFetcher ?? _defaultFetchFrame;
       final bytes = await fetcher(uri, _effectiveToken);
-      if (!mounted) return;
+      if (_disposed || !mounted) return;
       if (bytes != null && bytes.isNotEmpty) {
         setState(() {
           _currentBytes = bytes;
@@ -144,12 +157,18 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         });
       }
     } catch (e) {
-      if (!mounted) return;
+      hadError = true;
+      if (_disposed || !mounted) return;
       setState(() {
         _errorText = 'Menunggu frame kamera ($e)';
       });
     } finally {
       _fetching = false;
+      if (!_disposed && mounted && _isPlaying) {
+        _scheduleNextFetch(
+          Duration(milliseconds: hadError ? 600 : 80),
+        );
+      }
     }
   }
 
@@ -412,7 +431,11 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
                     FilledButton.icon(
                       onPressed: () {
                         setState(() => _isPlaying = !_isPlaying);
-                        if (_isPlaying) _fetchOnce();
+                        if (_isPlaying) {
+                          _scheduleNextFetch(Duration.zero);
+                        } else {
+                          _nextFetchTimer?.cancel();
+                        }
                       },
                       icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
                       label: Text(_isPlaying ? 'Jeda' : 'Putar Live'),

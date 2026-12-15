@@ -547,7 +547,7 @@ void startServers() {
 // ================= MODE CLOUD VPS PUSH/PULL (CARA B2) =================
 bool beginCloudHttp(HTTPClient &http, WiFiClient &plainClient,
                     WiFiClientSecure &tlsClient, const String &url) {
-  http.setReuse(false);
+  http.setReuse(true);
   http.setTimeout(CLOUD_HTTP_TIMEOUT_MS);
   if (url.startsWith("https://")) {
     tlsClient.setInsecure();
@@ -556,7 +556,9 @@ bool beginCloudHttp(HTTPClient &http, WiFiClient &plainClient,
   return http.begin(plainClient, url);
 }
 
-bool uploadFrameToCloud(const char *reqId, bool flashUsed) {
+bool uploadFrameToCloud(HTTPClient &http, WiFiClient &plainClient,
+                        WiFiClientSecure &tlsClient, const String &frameUrl,
+                        const char *reqId, bool flashUsed) {
   if (WiFi.status() != WL_CONNECTED || cloudServerUrl[0] == '\0') {
     return false;
   }
@@ -585,20 +587,11 @@ bool uploadFrameToCloud(const char *reqId, bool flashUsed) {
     return false;
   }
 
-  String baseUrl = String(cloudServerUrl);
-  while (baseUrl.endsWith("/")) {
-    baseUrl.remove(baseUrl.length() - 1);
-  }
-  String url = baseUrl + "/api/device/frame";
-
-  HTTPClient http;
-  WiFiClient plainClient;
-  WiFiClientSecure tlsClient;
   bool ok = false;
-
-  if (beginCloudHttp(http, plainClient, tlsClient, url)) {
+  if (beginCloudHttp(http, plainClient, tlsClient, frameUrl)) {
     http.addHeader("Content-Type", "image/jpeg");
     http.addHeader("X-Device-Key", cloudDeviceKey);
+    http.addHeader("Connection", "keep-alive");
     if (reqId && reqId[0] != '\0') {
       http.addHeader("X-Capture-Req-Id", reqId);
     }
@@ -607,15 +600,22 @@ bool uploadFrameToCloud(const char *reqId, bool flashUsed) {
     ok = (code >= 200 && code < 300);
     if (!ok) {
       Serial.printf("[CLOUD] Gagal upload frame (HTTP %d)\n", code);
+      http.end();
+      tlsClient.stop();
+      plainClient.stop();
+    } else {
+      http.getString(); // Kuras body respon agar socket keep-alive siap dipakai ulang
     }
-    http.end();
   }
 
   free(bufCopy);
   return ok;
 }
 
-void handleCloudCaptureCommand(bool withFlash, const String &reqId) {
+void handleCloudCaptureCommand(HTTPClient &http, WiFiClient &plainClient,
+                               WiFiClientSecure &tlsClient,
+                               const String &frameUrl, bool withFlash,
+                               const String &reqId) {
   portENTER_CRITICAL(&flashMux);
   bool alreadyOn = flashState;
   portEXIT_CRITICAL(&flashMux);
@@ -635,14 +635,17 @@ void handleCloudCaptureCommand(bool withFlash, const String &reqId) {
     xSemaphoreGive(cameraMutex);
   }
 
-  uploadFrameToCloud(reqId.c_str(), needPulse);
+  uploadFrameToCloud(http, plainClient, tlsClient, frameUrl, reqId.c_str(),
+                     needPulse);
 
   if (needPulse) {
     applyFlashStateCommand("pulse_end", 0, false);
   }
 }
 
-void processCloudResponseLines(const String &body) {
+void processCloudResponseLines(HTTPClient &http, WiFiClient &plainClient,
+                               WiFiClientSecure &tlsClient,
+                               const String &frameUrl, const String &body) {
   int startIdx = 0;
   int len = body.length();
   while (startIdx < len) {
@@ -656,7 +659,7 @@ void processCloudResponseLines(const String &body) {
 
     if (line.startsWith("FRAME_INTERVAL_MS=")) {
       long iv = line.substring(18).toInt();
-      cloudFrameIntervalMs = (unsigned long)constrain(iv, 350L, 10000L);
+      cloudFrameIntervalMs = (unsigned long)constrain(iv, 80L, 10000L);
     } else if (line.startsWith("CMD buzzer ")) {
       int n = 3, onMs = 100, offMs = 100;
       if (sscanf(line.c_str(), "CMD buzzer %d %d %d", &n, &onMs, &offMs) >= 1) {
@@ -678,7 +681,8 @@ void processCloudResponseLines(const String &body) {
       char reqIdBuf[32] = "manual";
       sscanf(line.c_str(), "CMD capture %d %31s", &wf, reqIdBuf);
       Serial.printf("[CLOUD] CMD capture flash=%d req=%s\n", wf, reqIdBuf);
-      handleCloudCaptureCommand(wf != 0, String(reqIdBuf));
+      handleCloudCaptureCommand(http, plainClient, tlsClient, frameUrl,
+                                wf != 0, String(reqIdBuf));
     }
   }
 }
@@ -694,11 +698,21 @@ void cloudSyncTask(void *pvParameters) {
     baseUrl.remove(baseUrl.length() - 1);
   }
   String heartbeatUrl = baseUrl + "/api/device/heartbeat?format=lines";
+  String frameUrl = baseUrl + "/api/device/frame";
 
-  Serial.println("[CLOUD] Mode Cloud VPS (Cara B2) aktif -> " + baseUrl);
+  // Gunakan satu koneksi persisten (Keep-Alive) agar tidak mengulang TLS handshake tiap frame
+  HTTPClient http;
+  WiFiClient plainClient;
+  WiFiClientSecure tlsClient;
+
+  Serial.println("[CLOUD] Mode Cloud VPS (Cara B2 Keep-Alive) aktif -> " +
+                 baseUrl);
 
   while (true) {
     if (WiFi.status() != WL_CONNECTED) {
+      http.end();
+      tlsClient.stop();
+      plainClient.stop();
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }
@@ -711,21 +725,21 @@ void cloudSyncTask(void *pvParameters) {
       lastHeartbeatMs = now;
       lastSentPir = curPir;
 
-      HTTPClient http;
-      WiFiClient plainClient;
-      WiFiClientSecure tlsClient;
       if (beginCloudHttp(http, plainClient, tlsClient, heartbeatUrl)) {
         http.addHeader("Content-Type", "application/json");
         http.addHeader("X-Device-Key", cloudDeviceKey);
+        http.addHeader("Connection", "keep-alive");
         String payload = buildStatusJson();
         int code = http.POST(payload);
         if (code == 200) {
           String respBody = http.getString();
-          http.end();
-          processCloudResponseLines(respBody);
+          processCloudResponseLines(http, plainClient, tlsClient, frameUrl,
+                                    respBody);
         } else {
           Serial.printf("[CLOUD] Gagal heartbeat (HTTP %d)\n", code);
           http.end();
+          tlsClient.stop();
+          plainClient.stop();
         }
       }
     }
@@ -733,10 +747,10 @@ void cloudSyncTask(void *pvParameters) {
     now = millis();
     if (now - lastFrameMs >= cloudFrameIntervalMs) {
       lastFrameMs = now;
-      uploadFrameToCloud("", false);
+      uploadFrameToCloud(http, plainClient, tlsClient, frameUrl, "", false);
     }
 
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(15));
   }
 }
 
