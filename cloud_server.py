@@ -37,7 +37,7 @@ import monitor_yolo_pir as m
 
 CLOUD_DEVICE_KEY = os.getenv("CLOUD_DEVICE_KEY", "").strip()
 CLOUD_HOST = os.getenv("CLOUD_HOST", "0.0.0.0").strip() or "0.0.0.0"
-CLOUD_PORT = int(os.getenv("CLOUD_PORT", "8000"))
+CLOUD_PORT = int(os.getenv("CLOUD_PORT", os.getenv("PORT", "8000")))
 CLOUD_ESP32_TIMEOUT_S = float(os.getenv("CLOUD_ESP32_TIMEOUT_S", "12.0"))
 CLOUD_FRAME_INTERVAL_IDLE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_IDLE_MS", "900"))
 CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "450"))
@@ -773,12 +773,14 @@ app = FastAPI(
 )
 
 
+@app.get("/")
 @app.get("/health")
 def health_check() -> dict[str, Any]:
     _, frm_ts, _ = service.bridge.get_latest_frame()
     age = round(max(0.0, time.monotonic() - frm_ts), 2) if frm_ts > 0.0 else None
     return {
         "ok": True,
+        "service": "keamanan-ruangan-iot",
         "mode": "cloud_b2",
         "esp32_online": service.bridge.is_esp32_online(),
         "frame_age_s": age,

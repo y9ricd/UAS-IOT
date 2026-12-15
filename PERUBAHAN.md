@@ -596,3 +596,27 @@ Berdasarkan hasil pengujian di alat nyata:
   - [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py): server FastAPI + Uvicorn yang menerima `POST /api/device/heartbeat` (dilindungi `X-Device-Key` via `hmac.compare_digest`, membalas antrean perintah berbasis baris/JSON) dan `POST /api/device/frame` (JPEG frame untuk analisis `yolov8n-pose.pt` dan respon `/foto`), terintegrasi penuh dengan `PosePersonAnalyzer`, `HistoryDatabase`, `SystemSettingsManager`, `FirebaseSyncManager`, dan Bot Telegram.
   - [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino): menambahkan task FreeRTOS `cloudSyncTask` (Core 0, non-blocking) menggunakan library bawaan `HTTPClient.h` dan `WiFiClientSecure.h` tanpa ketergantungan library eksternal. Aktif otomatis saat `cloudServerUrl` diisi, sambil **mempertahankan 100% server lokal Port 80/81** (`buildStatusJson()`, `triggerBuzzerPattern()`, `applyFlashStateCommand()` dipakai bersama).
   - [requirements-server.txt](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/requirements-server.txt), [Dockerfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/Dockerfile), [docker-compose.cloud.yml](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/docker-compose.cloud.yml), [Caddyfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Caddyfile), [keamanan-cloud.service](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/keamanan-cloud.service), [.env.example](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.env.example), dan [PANDUAN_VPS_B2.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/PANDUAN_VPS_B2.md).
+
+
+---
+
+## Pembaruan Dukungan Deploy Gratis Hugging Face Spaces (Docker SDK)
+
+### R. `firebase_sync.py`, `cloud_server.py`, dan `deploy/hf_space/`
+
+#### 31. Dukungan `FIREBASE_CRED_JSON` (Secrets) + Root Health Check `/` + Paket Hugging Face Spaces
+- **File Baru & Diubah:**
+  - [firebase_sync.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/firebase_sync.py): `FirebaseSyncManager.start()` kini mendukung inisialisasi kredensial Firebase langsung dari variabel lingkungan `FIREBASE_CRED_JSON` (JSON mentah maupun Base64) untuk platform cloud seperti Hugging Face Spaces Secrets, sambil tetap memakai `FIREBASE_CRED_PATH` (`serviceAccountKey.json`) sebagai fallback lokal/VPS.
+  - [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py): menambahkan endpoint `GET /` (alias `/health`) untuk health check bawaan Hugging Face Spaces serta fallback port `PORT` bila `CLOUD_PORT` tidak diset.
+  - [Dockerfile](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/hf_space/Dockerfile), [README.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/hf_space/README.md), [PANDUAN_HUGGINGFACE.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/PANDUAN_HUGGINGFACE.md), dan [.env.example](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/.env.example): paket lengkap deploy gratis 2 vCPU / 16 GB RAM (non-root UID 1000, port `7860`) beserta panduan langkah demi langkah.
+
+
+---
+
+## Pembaruan Notebook Google Colab (Server Cloud Gratis Tanpa Credit Card)
+
+### S. `deploy/Keamanan_IoT_Colab.ipynb`
+
+#### 32. Notebook Google Colab Siap Pakai untuk Menjalankan `cloud_server.py` + Cloudflare Quick Tunnel
+- **File Baru:** [Keamanan_IoT_Colab.ipynb](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Keamanan_IoT_Colab.ipynb)
+- **Fungsi:** Memungkinkan pemilik menjalankan `cloud_server.py` (YOLOv8-Pose + Firebase Firestore + Bot Telegram) secara gratis di Google Colab (12 GB RAM, tanpa credit card) dengan 4 sel berurutan yang otomatis membuka URL HTTPS `https://*.trycloudflare.com` untuk diisi ke `cloudServerUrl` di [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino).

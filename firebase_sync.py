@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime, timezone
+import json
 import os
 import queue
 import threading
@@ -283,13 +284,31 @@ class FirebaseSyncManager:
             if not FIREBASE_SDK_AVAILABLE:
                 self.log("FIREBASE", "Library firebase-admin belum terinstal; berjalan dalam mode lokal saja.")
                 return False
-            if not self.cred_path or not os.path.exists(self.cred_path):
-                self.log("FIREBASE", f"File kredensial tidak ditemukan ({self.cred_path}); sinkronisasi dilewati.")
-                return False
+
+            cred_json_raw = os.getenv("FIREBASE_CRED_JSON", "").strip()
+            cred_obj = None
+            if cred_json_raw:
+                try:
+                    if not cred_json_raw.startswith("{"):
+                        cred_json_raw = base64.b64decode(cred_json_raw).decode("utf-8")
+                    cred_dict = json.loads(cred_json_raw)
+                    cred_obj = credentials.Certificate(cred_dict)
+                except Exception as e:
+                    self.log("FIREBASE", f"Gagal membaca FIREBASE_CRED_JSON ({e}); sinkronisasi dilewati.")
+                    return False
+            else:
+                if not self.cred_path or not os.path.exists(self.cred_path):
+                    self.log("FIREBASE", f"File kredensial tidak ditemukan ({self.cred_path}); sinkronisasi dilewati.")
+                    return False
+                try:
+                    cred_obj = credentials.Certificate(self.cred_path)
+                except Exception as e:
+                    self.log("FIREBASE", f"Gagal memuat file kredensial ({e}); sinkronisasi dilewati.")
+                    return False
+
             try:
                 if not firebase_admin._apps:
-                    cred = credentials.Certificate(self.cred_path)
-                    firebase_admin.initialize_app(cred)
+                    firebase_admin.initialize_app(cred_obj)
                 self.db = firestore.client()
             except Exception as e:
                 self.log("FIREBASE", f"Gagal inisialisasi Firebase ({e}); deteksi lokal tetap jalan.")
