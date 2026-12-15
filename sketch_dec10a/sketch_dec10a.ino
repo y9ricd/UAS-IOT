@@ -9,15 +9,15 @@
 #include <WiFiClientSecure.h>
 
 // ================= KONFIGURASI WIFI =================
-const char *ssid = "forad";
-const char *password = "12345678";
+const char *ssid = "MOCCA";
+const char *password = "qwerty123";
 
 // ================= KONFIGURASI CLOUD VPS (CARA B2 - OPSIONAL) =================
 // Isi URL Cloud Server Anda (mis. "https://iot.domain-anda.com" atau "http://<IP_VPS>:8000")
 // dan kunci rahasia CLOUD_DEVICE_KEY yang sama dengan file .env di VPS.
 // Biarkan kosong "" jika memakai mode lokal atau Cloudflare Tunnel (Cara B1).
-const char *cloudServerUrl = "";
-const char *cloudDeviceKey = "";
+const char *cloudServerUrl = "https://bulletin-complete-rolled-tom.trycloudflare.com";
+const char *cloudDeviceKey = "esp32rahasia2026";
 const unsigned long CLOUD_HEARTBEAT_INTERVAL_MS = 1000;
 const unsigned long CLOUD_HTTP_TIMEOUT_MS = 4000;
 const unsigned long CLOUD_CAPTURE_WARMUP_MS = 750;
