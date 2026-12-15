@@ -17,6 +17,8 @@ class SystemStatus {
     required this.jadwal,
     required this.statusOtoKet,
     required this.lastHeartbeatMs,
+    this.liveUrl,
+    this.liveToken,
   });
 
   final bool pythonOnline;
@@ -35,6 +37,8 @@ class SystemStatus {
   final String? jadwal;
   final String statusOtoKet;
   final int lastHeartbeatMs;
+  final String? liveUrl;
+  final String? liveToken;
 
   factory SystemStatus.fromMap(Map<String, dynamic> map) {
     return SystemStatus(
@@ -54,6 +58,8 @@ class SystemStatus {
       jadwal: map['jadwal']?.toString(),
       statusOtoKet: (map['status_oto_ket'] ?? '-').toString(),
       lastHeartbeatMs: _toInt(map['last_heartbeat_ms']),
+      liveUrl: map['live_url']?.toString(),
+      liveToken: map['live_token']?.toString(),
     );
   }
 

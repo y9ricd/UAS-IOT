@@ -620,3 +620,18 @@ Berdasarkan hasil pengujian di alat nyata:
 #### 32. Notebook Google Colab Siap Pakai untuk Menjalankan `cloud_server.py` + Cloudflare Quick Tunnel
 - **File Baru:** [Keamanan_IoT_Colab.ipynb](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Keamanan_IoT_Colab.ipynb)
 - **Fungsi:** Memungkinkan pemilik menjalankan `cloud_server.py` (YOLOv8-Pose + Firebase Firestore + Bot Telegram) secara gratis di Google Colab (12 GB RAM, tanpa credit card) dengan 4 sel berurutan yang otomatis membuka URL HTTPS `https://*.trycloudflare.com` untuk diisi ke `cloudServerUrl` di [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino).
+
+
+---
+
+## Pembaruan Tahap 5: Live Kamera Langsung di Aplikasi Flutter & Cloud Server
+
+### T. `cloud_server.py`, `firebase_sync.py`, `deploy/Keamanan_IoT_Colab.ipynb`, & `app_keamanan/`
+
+#### 33. Endpoint Live Kamera Ber-Kotak YOLO (`/api/live/frame` & `/api/live/stream`) + Tab `Live` di Aplikasi Flutter
+- **File Baru & Diubah:**
+  - [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py): menyimpan frame hasil anotasi YOLO terbaru (`set_annotated_frame`), menyediakan `GET /api/live/frame` (JPEG) dan `GET /api/live/stream` (MJPEG browser) yang dilindungi token acak `LIVE_VIEW_TOKEN` (`X-Live-Token` / `?token=`), serta endpoint localhost-only `POST /api/internal/public-url` untuk menyinkronkan `live_url` dan `live_token` secara otomatis ke Firestore `sistem/status`.
+  - [firebase_sync.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/firebase_sync.py): menambahkan `live_url` ke `STATUS_TRIGGER_KEYS` agar perubahan URL live langsung tersinkron.
+  - [Keamanan_IoT_Colab.ipynb](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Keamanan_IoT_Colab.ipynb): Sel 4 otomatis mendaftarkan URL `trycloudflare.com` ke `cloud_server.py` dan menampilkan link `Live Stream` browser.
+  - [system_status.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/models/system_status.dart), [live_camera_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/live_camera_screen.dart), [home_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/home_screen.dart), dan [widget_test.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/test/widget_test.dart): menambahkan tab **`Live`** di aplikasi Flutter dengan pemutaran frame tanpa kedip (`gaplessPlayback: true`), tombol **Putar/Jeda**, toggle **Kotak YOLO**, zoom **Layar Penuh**, opsi **URL Manual** (untuk mode LAN lokal), dan tombol kontrol cepat (`/foto`, `/flash_*`, `/buzzer`, `/mode`).
+  - Checklist `5.1` di [ATURAN.md](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/ATURAN.md) ditandai `[~]` menunggu uji alat nyata.

@@ -97,7 +97,7 @@ Dokumen ini menjadi pedoman kerja dan daftar periksa kemajuan proyek **Sistem Ke
 
 ### Tahap 5: Video langsung lewat Cloudflare (opsional)
 
-- [ ] **5.1 Live stream video dapat diakses dari luar jaringan lokal lewat Cloudflare Tunnel**
+- [~] **5.1 Live stream video dapat diakses dari luar jaringan lokal lewat Cloudflare Tunnel**
   - **Cara Mengetes:** Jalankan `cloudflared`, lalu buka URL stream HTTPS dari HP memakai paket data seluler (di luar WiFi lokal).
   - **Hasil yang Diharapkan:** Live video ESP32-CAM tampil lancar dari luar jaringan lokal.
 

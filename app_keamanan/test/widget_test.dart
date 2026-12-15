@@ -7,6 +7,7 @@ import 'package:app_keamanan/models/system_status.dart';
 import 'package:app_keamanan/screens/command_screen.dart';
 import 'package:app_keamanan/screens/history_screen.dart';
 import 'package:app_keamanan/screens/home_screen.dart';
+import 'package:app_keamanan/screens/live_camera_screen.dart';
 import 'package:app_keamanan/screens/login_screen.dart';
 import 'package:app_keamanan/services/iot_command_service.dart';
 
@@ -228,5 +229,60 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(sent, [('/false_alarm', '112')]);
+  });
+
+  testWidgets('LiveCameraScreen memuat URL live dari SystemStatus dan tombol kontrol bekerja', (tester) async {
+    Uri? requestedUri;
+    String? requestedToken;
+    final sent = <(String, String)>[];
+
+    final status = SystemStatus.fromMap({
+      'python_online': true,
+      'esp32_online': true,
+      'pir': false,
+      'jumlah_orang': 0,
+      'live_url': 'https://contoh.trycloudflare.com/api/live/frame',
+      'live_token': 'tok_rahasia_123',
+      'last_heartbeat_ms': DateTime.now().millisecondsSinceEpoch,
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LiveCameraScreen(
+            status: status,
+            systemOnline: true,
+            frameFetcher: (uri, token) async {
+              requestedUri = uri;
+              requestedToken = token;
+              return null;
+            },
+            onSendCommand: (cmd, arg) async {
+              sent.add((cmd, arg));
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(requestedUri, isNotNull);
+    expect(requestedUri!.host, 'contoh.trycloudflare.com');
+    expect(requestedUri!.queryParameters['annotated'], '1');
+    expect(requestedToken, 'tok_rahasia_123');
+
+    await tester.drag(find.byType(ListView), const Offset(0, -250));
+    await tester.pump();
+
+    await tester.tap(find.text('Jeda'));
+    await tester.pump();
+    expect(find.text('DIJEDA'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -250));
+    await tester.pump();
+
+    await tester.tap(find.text('/buzzer'));
+    await tester.pump();
+    expect(sent, [('/buzzer', '')]);
   });
 }

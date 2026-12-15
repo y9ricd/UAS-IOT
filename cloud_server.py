@@ -18,6 +18,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import threading
 import time
 from typing import Any
@@ -25,7 +26,7 @@ import uuid
 
 import cv2
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 import numpy as np
 import requests
 from ultralytics import YOLO
@@ -38,6 +39,8 @@ import monitor_yolo_pir as m
 CLOUD_DEVICE_KEY = os.getenv("CLOUD_DEVICE_KEY", "").strip()
 CLOUD_HOST = os.getenv("CLOUD_HOST", "0.0.0.0").strip() or "0.0.0.0"
 CLOUD_PORT = int(os.getenv("CLOUD_PORT", os.getenv("PORT", "8000")))
+CLOUD_PUBLIC_URL = os.getenv("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
+LIVE_VIEW_TOKEN = os.getenv("LIVE_VIEW_TOKEN", "").strip() or secrets.token_urlsafe(18)
 CLOUD_ESP32_TIMEOUT_S = float(os.getenv("CLOUD_ESP32_TIMEOUT_S", "12.0"))
 CLOUD_FRAME_INTERVAL_IDLE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_IDLE_MS", "900"))
 CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "450"))
@@ -51,8 +54,9 @@ class CloudDeviceBridge:
         self.esp32_timeout_s = float(esp32_timeout_s)
         self._lock = threading.Lock()
 
-        # Frame terbaru dari ESP32
+        # Frame terbaru dari ESP32 (mentah & versi ber-kotak YOLO)
         self._frame: Any = None
+        self._annotated_frame: Any = None
         self._frame_ts: float = 0.0
         self._frame_seq: int = 0
         self._frame_ready = threading.Event()
@@ -166,6 +170,21 @@ class CloudDeviceBridge:
             waiter_ev.set()
         return True
 
+    def set_annotated_frame(self, annotated_bgr) -> None:
+        if annotated_bgr is None:
+            return
+        with self._lock:
+            self._annotated_frame = annotated_bgr.copy()
+
+    def get_live_jpeg(self, annotated: bool = True, quality: int = 72) -> bytes | None:
+        with self._lock:
+            src = self._annotated_frame if (annotated and self._annotated_frame is not None) else self._frame
+            if src is None:
+                return None
+            frm = src.copy()
+        ok, buf = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+        return buf.tobytes() if ok else None
+
     def get_latest_frame(self) -> tuple[Any, float, int]:
         with self._lock:
             if self._frame is None:
@@ -278,8 +297,18 @@ class CloudSecurityService:
         self.conn_monitor = m.ConnectionMonitor(loss_threshold_s=m.CONNECTION_LOSS_ALERT_S)
         self.fb_sync: FirebaseSyncManager | None = None
         self.model: Any = None
+        self.public_url: str = CLOUD_PUBLIC_URL
+        self.live_token: str = LIVE_VIEW_TOKEN
         self._total_event = 0
         self._started = False
+
+    def set_public_url(self, url: str) -> None:
+        cleaned = (url or "").strip().rstrip("/")
+        if not cleaned:
+            return
+        self.public_url = cleaned
+        m.log_sistem("CLOUD", f"Live Camera URL terdaftar untuk aplikasi Flutter: {cleaned}/api/live/frame")
+        self._publish_status_now()
 
     def execute_command(self, cmd_name: str, arg: str = "") -> tuple[bool, str, dict[str, Any]]:
         """Menjalankan seluruh perintah Telegram/Flutter lewat antrean perintah Cloud ESP32."""
@@ -459,7 +488,11 @@ class CloudSecurityService:
 
     def _publish_status_now(self) -> None:
         if self.fb_sync is not None:
-            self.fb_sync.publish_status(m.kumpulkan_status_firebase(m.settings_manager))
+            status_payload = m.kumpulkan_status_firebase(m.settings_manager)
+            if self.public_url:
+                status_payload["live_url"] = f"{self.public_url}/api/live/frame"
+                status_payload["live_token"] = self.live_token
+            self.fb_sync.publish_status(status_payload)
 
     def _dispatch_cloud_alert(self, event: m.DetectionAlertEvent, raw_frame) -> None:
         self._total_event += 1
@@ -617,6 +650,11 @@ class CloudSecurityService:
                     m.runtime_state["frame_age"] = frame_age
                     m.runtime_state["person_valid"] = analysis.valid_person_count > 0
                     m.runtime_state["person_count"] = analysis.valid_person_count
+
+                # Simpan frame ber-kotak YOLO untuk Live Camera di aplikasi Flutter/browser
+                vis_frame = frm.copy()
+                m.gambar_kotak_analisis(vis_frame, analysis.boxes)
+                self.bridge.set_annotated_frame(vis_frame)
 
                 if analysis.alert_event is not None:
                     self._dispatch_cloud_alert(analysis.alert_event, frm)
@@ -834,6 +872,73 @@ async def device_frame(
     if not ok:
         raise HTTPException(status_code=400, detail="Gagal mendekode gambar JPEG.")
     return {"ok": True}
+
+
+def verify_live_token(token_query: str | None, x_live_token: str | None) -> None:
+    candidate = (x_live_token or token_query or "").strip()
+    if not candidate or not hmac.compare_digest(candidate, service.live_token):
+        raise HTTPException(status_code=401, detail="Token live camera tidak valid.")
+
+
+@app.post("/api/internal/public-url")
+async def register_public_url(request: Request) -> dict[str, Any]:
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Hanya dapat dipanggil dari localhost.")
+    body = await request.json()
+    url = str((body or {}).get("url", "")).strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="URL tidak valid.")
+    service.set_public_url(url)
+    return {
+        "ok": True,
+        "live_frame_url": f"{service.public_url}/api/live/frame",
+        "live_stream_url": f"{service.public_url}/api/live/stream?token={service.live_token}",
+    }
+
+
+@app.get("/api/live/frame")
+def live_frame(
+    annotated: int = Query(default=1),
+    token: str | None = Query(default=None),
+    x_live_token: str | None = Header(default=None),
+):
+    verify_live_token(token, x_live_token)
+    jpeg = service.bridge.get_live_jpeg(annotated=(annotated != 0))
+    if jpeg is None:
+        raise HTTPException(status_code=503, detail="Belum ada frame dari ESP32-CAM.")
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+@app.get("/api/live/stream")
+def live_stream(
+    annotated: int = Query(default=1),
+    token: str | None = Query(default=None),
+    x_live_token: str | None = Header(default=None),
+):
+    verify_live_token(token, x_live_token)
+
+    def _mjpeg_generator():
+        while not m.stop_event.is_set():
+            jpeg = service.bridge.get_live_jpeg(annotated=(annotated != 0))
+            if jpeg is not None:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    b"Content-Length: " + str(len(jpeg)).encode("ascii") + b"\r\n\r\n"
+                    + jpeg
+                    + b"\r\n"
+                )
+            time.sleep(0.45)
+
+    return StreamingResponse(
+        _mjpeg_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+    )
 
 
 if __name__ == "__main__":

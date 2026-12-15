@@ -12,6 +12,7 @@ import '../services/iot_command_service.dart';
 import '../widgets/photo_viewer.dart';
 import 'command_screen.dart';
 import 'history_screen.dart';
+import 'live_camera_screen.dart';
 
 /// Halaman utama dengan 3 tab: Beranda (Status + Aksi Cepat), Perintah (seperti Telegram), dan Riwayat.
 class HomeScreen extends StatefulWidget {
@@ -109,7 +110,7 @@ class _HomeScreenState extends State<HomeScreen> {
           action: SnackBarAction(
             label: 'Lihat Respon',
             onPressed: () {
-              if (mounted) setState(() => _selectedTab = 1);
+              if (mounted) setState(() => _selectedTab = 2);
             },
           ),
         ),
@@ -151,8 +152,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String get _appBarTitle {
     switch (_selectedTab) {
       case 1:
-        return 'Perintah IoT (Bot)';
+        return 'Live Kamera';
       case 2:
+        return 'Perintah IoT (Bot)';
+      case 3:
         return 'Riwayat Deteksi';
       default:
         return 'Beranda Keamanan';
@@ -172,13 +175,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
         Widget body;
         if (_selectedTab == 1) {
+          body = LiveCameraScreen(
+            onSendCommand: _sendCommand,
+            status: status,
+            systemOnline: systemOnline,
+          );
+        } else if (_selectedTab == 2) {
           body = CommandScreen(
             commandsStream: _commandsStream,
             onSendCommand: _sendCommand,
             status: status,
             systemOnline: systemOnline,
           );
-        } else if (_selectedTab == 2) {
+        } else if (_selectedTab == 3) {
           body = HistoryScreen(
             eventsStream: _eventsStream,
             onSendCommand: _sendCommand,
@@ -214,6 +223,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.dashboard_outlined),
                 selectedIcon: Icon(Icons.dashboard),
                 label: 'Beranda',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.videocam_outlined),
+                selectedIcon: Icon(Icons.videocam),
+                label: 'Live',
               ),
               NavigationDestination(
                 icon: Icon(Icons.terminal_outlined),
@@ -352,7 +366,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
             ),
             TextButton.icon(
-              onPressed: () => setState(() => _selectedTab = 1),
+              onPressed: () => setState(() => _selectedTab = 2),
               icon: const Icon(Icons.terminal, size: 18),
               label: const Text('Buka Bot Perintah'),
             ),

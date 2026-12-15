@@ -47,6 +47,7 @@ STATUS_TRIGGER_KEYS = (
     "otomatis_aktif",
     "jadwal",
     "status_oto_ket",
+    "live_url",
 )
 STATUS_HEARTBEAT_KEYS = ("rssi", "uptime_ms")
 
