@@ -1973,6 +1973,9 @@ def loop_polling_sensor() -> None:
                 err_msg = f"HTTP {r.status_code} dari /status"
                 with state_lock:
                     sensor_state["online"] = False
+                    sensor_state["pir"] = False
+                    sensor_state["pir_raw"] = False
+                    sensor_state["flash"] = False
                 now = time.monotonic()
                 if err_msg != last_err_msg or now - last_err_time >= 5.0:
                     log_sistem("SENSOR", f"Gagal baca status ESP32: {err_msg}")
@@ -1982,6 +1985,9 @@ def loop_polling_sensor() -> None:
             err_msg = str(e)
             with state_lock:
                 sensor_state["online"] = False
+                sensor_state["pir"] = False
+                sensor_state["pir_raw"] = False
+                sensor_state["flash"] = False
             now = time.monotonic()
             if err_msg != last_err_msg or now - last_err_time >= 5.0:
                 log_sistem("SENSOR", f"Error koneksi ke ESP32 ({ESP32_IP}): {err_msg}")

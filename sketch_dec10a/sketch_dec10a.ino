@@ -766,7 +766,7 @@ void setup() {
   Serial.begin(115200);
   delay(500);
 
-  pinMode(PIR_PIN, INPUT);
+  pinMode(PIR_PIN, INPUT_PULLDOWN);
   pinMode(BUZZER_PIN, OUTPUT);
   pinMode(FLASH_LED_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);

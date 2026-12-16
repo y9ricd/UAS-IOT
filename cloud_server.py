@@ -604,6 +604,10 @@ class CloudSecurityService:
 
             with m.state_lock:
                 m.sensor_state["online"] = esp_online
+                if not esp_online:
+                    m.sensor_state["pir"] = False
+                    m.sensor_state["pir_raw"] = False
+                    m.sensor_state["flash"] = False
                 pir_aktif = m.sensor_state["pir"]
                 flash_on = m.sensor_state["flash"]
                 flash_mode_esp = m.sensor_state["flash_mode"]
