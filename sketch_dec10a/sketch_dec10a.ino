@@ -119,8 +119,15 @@ void initCamera() {
   config.pixel_format = PIXFORMAT_JPEG;
 
   if (psramFound()) {
-    config.frame_size = FRAMESIZE_VGA; // 640x480: ideal untuk YOLO
-    config.jpeg_quality = 12;
+    // Mode Cloud B2 memakai HVGA (480x320) kualitas 16 (~10-14 KB) agar upload lebih cepat & spontan;
+    // Mode Lokal tetap memakai VGA (640x480) kualitas 12.
+    if (cloudServerUrl[0] != '\0') {
+      config.frame_size = FRAMESIZE_HVGA;
+      config.jpeg_quality = 16;
+    } else {
+      config.frame_size = FRAMESIZE_VGA; // 640x480: ideal untuk YOLO lokal
+      config.jpeg_quality = 12;
+    }
     config.fb_count = 2;
     config.fb_location = CAMERA_FB_IN_PSRAM;
     config.grab_mode = CAMERA_GRAB_LATEST;
@@ -659,7 +666,7 @@ void processCloudResponseLines(HTTPClient &http, WiFiClient &plainClient,
 
     if (line.startsWith("FRAME_INTERVAL_MS=")) {
       long iv = line.substring(18).toInt();
-      cloudFrameIntervalMs = (unsigned long)constrain(iv, 80L, 10000L);
+      cloudFrameIntervalMs = (unsigned long)constrain(iv, 50L, 10000L);
     } else if (line.startsWith("CMD buzzer ")) {
       int n = 3, onMs = 100, offMs = 100;
       if (sscanf(line.c_str(), "CMD buzzer %d %d %d", &n, &onMs, &offMs) >= 1) {
@@ -750,7 +757,7 @@ void cloudSyncTask(void *pvParameters) {
       uploadFrameToCloud(http, plainClient, tlsClient, frameUrl, "", false);
     }
 
-    vTaskDelay(pdMS_TO_TICKS(15));
+    vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
 

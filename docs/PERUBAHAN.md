@@ -652,3 +652,17 @@ Berdasarkan hasil pengujian di alat nyata:
   - **ESP32 (`cloudSyncTask`):** memakai satu koneksi `HTTPClient` + `WiFiClientSecure` persisten (`setReuse(true)` + `Connection: keep-alive`) dan batas bawah interval diturunkan ke `80 ms` (`vTaskDelay(15 ms)`).
   - **Cloud Server (`cloud_server.py`):** saat tab `Live` aplikasi dibuka (terdeteksi dari hit `/api/live/frame` dalam 6 detik terakhir), server otomatis memerintahkan ESP32 mempercepat upload ke `FRAME_INTERVAL_MS=120`, sekaligus meng-cache byte JPEG mentah & ber-kotak YOLO agar tidak encode ulang tiap request.
   - **Flutter (`LiveCameraScreen`):** memakai satu `HttpClient` persisten dengan `keep-alive` dan loop adaptif (jeda `80 ms` setelah frame sebelumnya selesai).
+
+
+---
+
+## Pembaruan Optimasi FPS Spontan Mode Cloud (HVGA + Interval 60 ms / 30 ms)
+
+### V. `sketch_dec10a.ino`, `cloud_server.py`, `Keamanan_IoT_Colab.ipynb`, & `live_camera_screen.dart`
+
+#### 35. Frame Ringan HVGA (480×320, Kualitas 16) + Interval Live 60 ms + Polling Flutter 30 ms
+- **Sesudah:**
+  - [sketch_dec10a.ino](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/sketch_dec10a/sketch_dec10a.ino): saat `cloudServerUrl` terisi (Mode Cloud B2), kamera otomatis memakai `FRAMESIZE_HVGA` (`480×320`) dengan `jpeg_quality = 16` (~10–14 KB/frame, upload 2–3× lebih cepat); mode lokal tetap `VGA` kualitas `12`. Batas bawah interval diturunkan ke `50 ms` (`vTaskDelay(10 ms)`).
+  - [cloud_server.py](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/cloud_server.py): `CLOUD_FRAME_INTERVAL_LIVE_MS = 60`, `CLOUD_FRAME_INTERVAL_ACTIVE_MS = 180`, dan stream MJPEG `0.08s`.
+  - [Keamanan_IoT_Colab.ipynb](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/deploy/Keamanan_IoT_Colab.ipynb): menetapkan `IMG_SZ=480` untuk inferensi lebih cepat.
+  - [live_camera_screen.dart](file:///c:/Users/farid/.gemini/antigravity/scratch/UAS-IOT/app_keamanan/lib/screens/live_camera_screen.dart): jeda antar-frame adaptif dipercepat menjadi `30 ms`.

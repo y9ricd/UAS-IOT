@@ -42,9 +42,9 @@ CLOUD_PORT = int(os.getenv("CLOUD_PORT", os.getenv("PORT", "8000")))
 CLOUD_PUBLIC_URL = os.getenv("CLOUD_PUBLIC_URL", "").strip().rstrip("/")
 LIVE_VIEW_TOKEN = os.getenv("LIVE_VIEW_TOKEN", "").strip() or secrets.token_urlsafe(18)
 CLOUD_ESP32_TIMEOUT_S = float(os.getenv("CLOUD_ESP32_TIMEOUT_S", "12.0"))
-CLOUD_FRAME_INTERVAL_IDLE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_IDLE_MS", "900"))
-CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "300"))
-CLOUD_FRAME_INTERVAL_LIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_LIVE_MS", "120"))
+CLOUD_FRAME_INTERVAL_IDLE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_IDLE_MS", "800"))
+CLOUD_FRAME_INTERVAL_ACTIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_ACTIVE_MS", "180"))
+CLOUD_FRAME_INTERVAL_LIVE_MS = int(os.getenv("CLOUD_FRAME_INTERVAL_LIVE_MS", "60"))
 CLOUD_LIVE_VIEW_HOLD_S = float(os.getenv("CLOUD_LIVE_VIEW_HOLD_S", "6.0"))
 CLOUD_MAX_FRAME_BYTES = int(os.getenv("CLOUD_MAX_FRAME_BYTES", str(512 * 1024)))  # Maks 512 KB per JPEG
 
@@ -955,7 +955,7 @@ def live_stream(
                     + jpeg
                     + b"\r\n"
                 )
-            time.sleep(0.15)
+            time.sleep(0.08)
 
     return StreamingResponse(
         _mjpeg_generator(),

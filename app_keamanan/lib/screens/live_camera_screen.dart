@@ -166,7 +166,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
       _fetching = false;
       if (!_disposed && mounted && _isPlaying) {
         _scheduleNextFetch(
-          Duration(milliseconds: hadError ? 600 : 80),
+          Duration(milliseconds: hadError ? 500 : 30),
         );
       }
     }
